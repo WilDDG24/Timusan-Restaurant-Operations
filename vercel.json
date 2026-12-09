@@ -1,15 +1,15 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
   "framework": null,
   "functions": {
     "api/index.php": {
-      "runtime": "vercel-php@0.7.3",
-      "includeFiles": "Timusan_Restaurant_Capstone/restaurant_pos/**"
+      "runtime": "vercel-php@0.7.3"
     }
   },
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/api/index.php"
     }
   ]
