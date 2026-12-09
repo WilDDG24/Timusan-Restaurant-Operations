@@ -1,10 +1,16 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": {
-    "Timusan_Restaurant_Capstone/restaurant_pos/**/*.php": {
-      "runtime": "vercel-php@0.7.3"
+  "version": 2,
+  "builds": [
+    {
+      "src": "Timusan_Restaurant_Capstone/restaurant_pos/*.php",
+      "use": "vercel-php@0.7.3"
+    },
+    {
+      "src": "Timusan_Restaurant_Capstone/restaurant_pos/app.css",
+      "use": "@vercel/static"
     }
-  },
+  ],
   "routes": [
     {
       "src": "^/$",
@@ -15,7 +21,7 @@
       "dest": "/Timusan_Restaurant_Capstone/restaurant_pos/app.css"
     },
     {
-      "src": "^/(.*\\.php)$",
+      "src": "^/([^/]+\\.php)$",
       "dest": "/Timusan_Restaurant_Capstone/restaurant_pos/$1"
     }
   ]
