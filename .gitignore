@@ -1,0 +1,12 @@
+.venv/
+**/.venv/
+**/__pycache__/
+*.pyc
+Timusan_Restaurant_Capstone/machine_learning/logs/
+Timusan_Restaurant_Capstone/machine_learning/models/*.joblib
+Timusan_Restaurant_Capstone/machine_learning/models/training_report.json
+.vscode/
+.env
+*.log
+.DS_Store
+Thumbs.db

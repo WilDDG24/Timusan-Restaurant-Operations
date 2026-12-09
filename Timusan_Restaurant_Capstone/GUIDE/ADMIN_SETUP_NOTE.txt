@@ -1,0 +1,1 @@
+Copy database/create_admin.php to restaurant_pos/setup/create_admin.php after creating the setup folder, then visit the URL described in the main guide. Delete the setup file after creating the admin account.
