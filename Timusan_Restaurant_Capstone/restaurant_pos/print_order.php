@@ -91,6 +91,9 @@ if($printType==='kitchen' && $batchId!==null){
 }
 
 $backUrl='cashier.php'.($order['status']==='paid'?'?view=paid#paid-orders':'?view=pending#pending-orders');
+$printerStatus=$_SESSION['cashier_printer_status']??null;
+unset($_SESSION['cashier_printer_status']);
+$skipBrowserAutoPrint=($printType==='receipt' && is_array($printerStatus) && !empty($printerStatus['sent']));
 ?>
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title><?=h($pageTitle)?> · Order #<?=$orderId?></title><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"><link href="app.css?v=20261203-running-bill" rel="stylesheet"></head>
 <body class="print-page">
@@ -98,7 +101,7 @@ $backUrl='cashier.php'.($order['status']==='paid'?'?view=paid#paid-orders':'?vie
   <div class="print-actions">
     <a class="btn btn-outline-primary" href="<?=h($backUrl)?>">Back to cashier</a>
     <button class="btn btn-primary" type="button" onclick="window.print()">Print <?=h($pageTitle)?></button>
-    <p class="print-help">Choose the appropriate printer in the browser print dialog.</p>
+    <p class="print-help"><?=is_array($printerStatus) && !empty($printerStatus['message'])?h($printerStatus['message']):'Choose the appropriate printer in the browser print dialog.'?></p>
   </div>
   <article class="print-ticket">
     <header class="print-brand"><strong>Timusan</strong><span>A CLASSIC TASTE</span></header>
@@ -136,5 +139,5 @@ $backUrl='cashier.php'.($order['status']==='paid'?'?view=paid#paid-orders':'?vie
     <?php endif;?>
   </article>
 </main>
-<script>window.addEventListener('load',function(){window.print();});</script>
+<?php if(!$skipBrowserAutoPrint):?><script>window.addEventListener('load',function(){window.print();});</script><?php endif;?>
 </body></html>

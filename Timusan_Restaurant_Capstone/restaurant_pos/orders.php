@@ -95,43 +95,87 @@ foreach($tables as $table){ $tableGroups[$table['table_group']][]=$table; }
 $role=$_SESSION['user']['role'];
 require __DIR__.'/includes/header.php';
 ?>
-<?php if($role==='waiter'):?><div class="waiter-station"><?php endif;?>
-<div class="app-page-head"><div><span class="app-page-kicker"><?= $role==='waiter'?'Waiter station':'Order entry'?></span><h1>Point of Sale</h1><p>Select menu items, customize them, and send the order to the cashier.</p></div><span class="badge rounded-pill text-bg-light border px-3 py-2"><?=count($products)?> menu items</span></div>
-<?php if($msg):?><div class="alert alert-info" role="status"><?=h($msg)?></div><?php endif;?>
-<form method="post" class="waiter-pos" id="new-order"><?=csrf_field()?>
-<div class="pos-workspace">
-  <section class="pos-menu-panel" aria-label="Menu items">
-    <div class="pos-menu-heading"><div><span class="pos-overline">Menu</span><h2>Choose items</h2></div><span class="pos-live-count"><span></span> <?=count($products)?> available</span></div>
-    <div class="pos-category-tabs" role="group" aria-label="Filter menu by category"><button class="pos-category-button is-active" type="button" data-category-filter="*" aria-pressed="true">All items</button><?php foreach($productGroups as $categoryName=>$categoryProducts):?><button class="pos-category-button" type="button" data-category-filter="<?=h($categoryName)?>" aria-pressed="false"><?=h($categoryName)?></button><?php endforeach;?></div>
-    <div class="pos-product-grid" id="pos-products">
+<?php if($role==='waiter'):?><div class="waiter-station pos-tablet-page"><?php endif;?>
+<?php if($msg):?><div class="alert alert-info mb-3" role="status"><?=h($msg)?></div><?php endif;?>
+<form method="post" class="waiter-pos pos-tablet-shell" id="new-order"><?=csrf_field()?>
+<div class="pos-tablet-workspace">
+  <section class="pos-tablet-menu" aria-label="Menu items">
+    <header class="pos-tablet-topbar">
+      <div class="pos-search-box">
+        <svg class="pos-search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="search" id="pos-search-input" class="pos-search-input" placeholder="Search menu..." aria-label="Search menu items" autocomplete="off">
+      </div>
+      <div class="pos-category-tabs" role="group" aria-label="Filter menu by category">
+        <button class="pos-category-button is-active" type="button" data-category-filter="*" aria-pressed="true">ALL ITEMS</button>
+        <?php foreach($productGroups as $categoryName=>$categoryProducts):?>
+        <button class="pos-category-button" type="button" data-category-filter="<?=h($categoryName)?>" aria-pressed="false"><?=h(strtoupper($categoryName))?></button>
+        <?php endforeach;?>
+      </div>
+    </header>
+    <div class="pos-tablet-grid" id="pos-products">
       <?php if(!$products):?><div class="pos-menu-empty">No available products. Ask an admin to check the menu setup.</div><?php endif;?>
-      <?php foreach($products as $p):
+      <?php foreach($products as $idx=>$p):
         $initialQty=is_scalar($submittedQuantities[$p['id']]??null)?max(0,(int)$submittedQuantities[$p['id']]):0;
+        $colorIndex=$idx%8;
       ?>
-      <button class="pos-product" type="button" data-product-id="<?=$p['id']?>" data-product-name="<?=h($p['name'])?>" data-product-price="<?=h(number_format((float)$p['price'],2,'.',''))?>" data-category="<?=h($p['category_name']??'Uncategorized')?>" aria-label="Add <?=h($p['name'])?> to order">
-        <span class="pos-product-topline"><span class="pos-product-dot"></span><span class="pos-add-hint">Add +</span></span>
+      <button class="pos-product pos-tablet-tile" type="button" data-color-index="<?=$colorIndex?>" data-product-id="<?=$p['id']?>" data-product-name="<?=h($p['name'])?>" data-product-price="<?=h(number_format((float)$p['price'],2,'.',''))?>" data-category="<?=h($p['category_name']??'Uncategorized')?>" aria-label="Add <?=h($p['name'])?> to order">
+        <span class="pos-tile-qty-badge"<?=$initialQty>0?'':' hidden'?>><?=$initialQty?></span>
         <span class="pos-product-name"><?=h($p['name'])?></span>
         <span class="pos-product-price">₱<?=number_format($p['price'],2)?></span>
       </button>
       <input type="hidden" name="qty[<?=$p['id']?>]" value="<?=$initialQty?>" data-qty-field="<?=$p['id']?>">
       <?php endforeach;?>
+      <div id="pos-no-search-match" class="pos-menu-empty" hidden>No matching menu items found.</div>
     </div>
   </section>
-  <aside class="pos-summary-panel" aria-label="Current order">
-    <div class="pos-summary-heading"><div><span class="pos-overline">Current ticket</span><h2>Order summary</h2></div><span class="pos-ticket-badge">POS</span></div>
-    <label class="form-label" for="order-table">Table / service type</label>
-    <select id="order-table" class="form-select pos-table-select" name="table_id"><option class="pos-table-option is-takeout" value="" data-availability="takeout" data-status-label="Takeout / no table selected" data-submit-label="Send order to cashier">Takeout / no table</option><?php foreach($tableGroups as $groupName=>$groupTables):?><optgroup label="<?=h($groupName)?>"><?php foreach($groupTables as $t):$selected=$selectedTableId===(int)$t['id']?' selected':'';$canSelect=$t['is_available'] || $t['can_add_order'];$disabled=$canSelect?'':' disabled';$activeOrder=$t['can_add_order']?($activeTableOrders[(int)$t['id']]??null):null;if($t['is_available']){$availabilityClass='available';$optionLabel=$t['display_name'].' · '.$t['capacity_label'].' · '.$t['availability_label'];$statusLabel='Available — starts a new order';$submitLabel='Send order to cashier';}elseif($t['can_add_order']){$availabilityClass='add-order';$orderTag=$activeOrder?('Order #'.$activeOrder['id'].' · ₱'.number_format($activeOrder['total'],2)):'Active order';$optionLabel=$t['display_name'].' · '.$t['capacity_label'].' · Occupied — add to '.$orderTag;$statusLabel='Occupied ('.$orderTag.') — new items will be added to this bill';$submitLabel=$activeOrder?('Add items to Order #'.$activeOrder['id']):'Add items to table order';}else{$availabilityClass=$t['availability_label']==='Partially occupied'?'partial':'occupied';$optionLabel=$t['display_name'].' · '.$t['capacity_label'].' · '.$t['availability_label'];$statusLabel=$t['availability_label'];$submitLabel='Send order to cashier';}?><option class="pos-table-option is-<?=$availabilityClass?>" data-availability="<?=$availabilityClass?>" data-status-label="<?=h($statusLabel)?>" data-submit-label="<?=h($submitLabel)?>" value="<?=$t['id']?>"<?=$selected?><?=$disabled?>>● <?=h($optionLabel)?></option><?php endforeach;?></optgroup><?php endforeach;?></select>
-    <div class="pos-table-selected-status is-takeout" id="pos-table-selected-status" role="status" aria-live="polite"><span class="pos-table-selected-dot" aria-hidden="true"></span><span id="pos-table-selected-label">Takeout / no table selected</span></div>
-    <p class="pos-table-availability-help">Choose an available table for a new order, or select an occupied table to add items to its existing bill.</p>
-    <div class="pos-cart-title"><strong>Order items</strong><span id="pos-item-count">0 items</span></div>
-    <div id="pos-empty-cart" class="pos-empty-cart"><span class="pos-empty-icon">+</span><span>Tap a menu item to add it to this order.</span></div>
-    <div id="pos-cart-lines" class="pos-cart-lines" aria-live="polite"></div>
-    <label class="form-label mt-3" for="order-note">Order customization note</label>
-    <textarea id="order-note" class="form-control pos-order-note" name="order_note" rows="2" maxlength="500" placeholder="Instructions for this order or addition, e.g. well done or less spicy"><?=h($submittedOrderNote)?></textarea>
-    <p class="pos-table-availability-help">This note applies to the items you are sending now and appears on the kitchen ticket.</p>
-    <div class="pos-totals"><div><span>Subtotal</span><strong id="pos-subtotal">₱0.00</strong></div><div class="pos-grand-total"><span>Total</span><strong id="pos-total">₱0.00</strong></div></div>
-    <button class="btn btn-primary pos-submit-button" id="pos-submit-button" type="submit"><span id="pos-submit-label">Send order to cashier</span> <span aria-hidden="true">→</span></button>
-    <p class="pos-summary-footnote">The cashier reviews and prints the order, then records payment.</p>
+  <aside class="pos-tablet-ticket" aria-label="Current order">
+    <div class="pos-ticket-topbar">
+      <div class="pos-ticket-greeting">Hello <?=h($_SESSION['user']['name']??'Waiter')?></div>
+      <span class="pos-ticket-role-pill"><?= $role==='waiter'?'Waiter':'POS'?></span>
+    </div>
+    <div class="pos-ticket-meta-row">
+      <div class="pos-ticket-items-badge">
+        <span class="pos-ticket-items-label">ITEMS</span>
+        <span class="pos-item-count-pill" id="pos-item-count-pill">0</span>
+        <span class="visually-hidden" id="pos-item-count">0 items</span>
+      </div>
+      <button type="button" class="pos-clear-cart-btn" id="pos-clear-cart" title="Clear current order" aria-label="Clear all items from order" disabled>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+        <span>Clear</span>
+      </button>
+    </div>
+    <div class="pos-ticket-table-box">
+      <label class="pos-ticket-field-label" for="order-table">Table / service</label>
+      <select id="order-table" class="form-select pos-table-select" name="table_id"><option class="pos-table-option is-takeout" value="" data-availability="takeout" data-status-label="Takeout / no table selected" data-submit-label="Send order to cashier">Takeout / no table</option><?php foreach($tableGroups as $groupName=>$groupTables):?><optgroup label="<?=h($groupName)?>"><?php foreach($groupTables as $t):$selected=$selectedTableId===(int)$t['id']?' selected':'';$canSelect=$t['is_available'] || $t['can_add_order'];$disabled=$canSelect?'':' disabled';$activeOrder=$t['can_add_order']?($activeTableOrders[(int)$t['id']]??null):null;if($t['is_available']){$availabilityClass='available';$optionLabel=$t['display_name'].' · '.$t['capacity_label'].' · '.$t['availability_label'];$statusLabel='Available — starts a new order';$submitLabel='Send order to cashier';}elseif($t['can_add_order']){$availabilityClass='add-order';$orderTag=$activeOrder?('Order #'.$activeOrder['id'].' · ₱'.number_format($activeOrder['total'],2)):'Active order';$optionLabel=$t['display_name'].' · '.$t['capacity_label'].' · Occupied — add to '.$orderTag;$statusLabel='Occupied ('.$orderTag.') — adds to existing bill';$submitLabel=$activeOrder?('Add items to Order #'.$activeOrder['id']):'Add items to table order';}else{$availabilityClass=$t['availability_label']==='Partially occupied'?'partial':'occupied';$optionLabel=$t['display_name'].' · '.$t['capacity_label'].' · '.$t['availability_label'];$statusLabel=$t['availability_label'];$submitLabel='Send order to cashier';}?><option class="pos-table-option is-<?=$availabilityClass?>" data-availability="<?=$availabilityClass?>" data-status-label="<?=h($statusLabel)?>" data-submit-label="<?=h($submitLabel)?>" value="<?=$t['id']?>"<?=$selected?><?=$disabled?>>● <?=h($optionLabel)?></option><?php endforeach;?></optgroup><?php endforeach;?></select>
+      <div class="pos-table-selected-status is-takeout" id="pos-table-selected-status" role="status" aria-live="polite"><span class="pos-table-selected-dot" aria-hidden="true"></span><span id="pos-table-selected-label">Takeout / no table selected</span></div>
+    </div>
+    <div class="pos-ticket-body">
+      <div id="pos-empty-cart" class="pos-ticket-empty">
+        <div class="pos-ticket-empty-art" aria-hidden="true">
+          <span class="pos-empty-plus-circle">+</span>
+        </div>
+        <strong>Tap an item</strong>
+        <span>to add to this order</span>
+      </div>
+      <div id="pos-cart-lines" class="pos-cart-lines" aria-live="polite"></div>
+    </div>
+    <div class="pos-ticket-note-wrap">
+      <label class="visually-hidden" for="order-note">Order customization note</label>
+      <textarea id="order-note" class="form-control pos-order-note" name="order_note" rows="2" maxlength="500" placeholder="Order note / customization (e.g. well done, less spicy)"><?=h($submittedOrderNote)?></textarea>
+    </div>
+    <div class="pos-ticket-footer">
+      <div class="pos-ticket-totals-grid">
+        <div class="pos-ticket-total-col">
+          <span class="pos-ticket-total-heading">Subtotal</span>
+          <strong class="pos-ticket-subtotal-val" id="pos-subtotal">₱0.00</strong>
+        </div>
+        <div class="pos-ticket-total-col is-right">
+          <span class="pos-ticket-total-heading">Total</span>
+          <strong class="pos-ticket-grand-val" id="pos-total">₱0.00</strong>
+        </div>
+      </div>
+      <button class="btn pos-tablet-submit-btn" id="pos-submit-button" type="submit"><span id="pos-submit-label">Send order to cashier</span></button>
+    </div>
   </aside>
 </div>
 </form>
@@ -142,12 +186,18 @@ require __DIR__.'/includes/header.php';
   var cartLines=document.getElementById('pos-cart-lines');
   var emptyCart=document.getElementById('pos-empty-cart');
   var countLabel=document.getElementById('pos-item-count');
+  var countPill=document.getElementById('pos-item-count-pill');
+  var clearCartBtn=document.getElementById('pos-clear-cart');
   var subtotalLabel=document.getElementById('pos-subtotal');
   var totalLabel=document.getElementById('pos-total');
   var tableSelect=document.getElementById('order-table');
   var tableStatus=document.getElementById('pos-table-selected-status');
   var tableStatusLabel=document.getElementById('pos-table-selected-label');
   var submitLabel=document.getElementById('pos-submit-label');
+  var searchInput=document.getElementById('pos-search-input');
+  var noMatchEl=document.getElementById('pos-no-search-match');
+  var activeCategory='*';
+
   if(tableSelect && tableStatus && tableStatusLabel){
     function updateTableStatus(){
       var selectedOption=tableSelect.options[tableSelect.selectedIndex];
@@ -167,8 +217,10 @@ require __DIR__.'/includes/header.php';
   productButtons.forEach(function(button){
     var id=button.dataset.productId;
     var qtyField=document.querySelector('[data-qty-field="'+id+'"]');
+    var tileBadge=button.querySelector('.pos-tile-qty-badge');
     cart.set(id,{
       button:button,
+      tileBadge:tileBadge,
       name:button.dataset.productName,
       price:parseFloat(button.dataset.productPrice),
       quantity:parseInt(qtyField.value,10)||0,
@@ -196,9 +248,13 @@ require __DIR__.'/includes/header.php';
     var count=0;
     var lineCount=0;
     cartLines.replaceChildren();
-    cart.forEach(function(item,id){
+    cart.forEach(function(item){
       item.qtyField.value=item.quantity;
       item.button.classList.toggle('is-selected',item.quantity>0);
+      if(item.tileBadge){
+        item.tileBadge.hidden=item.quantity<1;
+        item.tileBadge.textContent=String(item.quantity);
+      }
       if(item.quantity<1){return;}
       lineCount++;
       count+=item.quantity;
@@ -216,40 +272,75 @@ require __DIR__.'/includes/header.php';
 
       var controls=document.createElement('div');
       controls.className='pos-cart-controls';
-      controls.appendChild(makeButton('−','Remove one '+item.name,function(){
+      var unitNote=document.createElement('span');
+      unitNote.className='pos-line-unit';
+      unitNote.textContent='₱'+item.price.toFixed(2)+' each';
+      var stepper=document.createElement('div');
+      stepper.className='pos-line-stepper';
+      stepper.appendChild(makeButton('−','Remove one '+item.name,function(){
         item.quantity=Math.max(0,item.quantity-1);
         renderCart();
       }));
       var quantity=document.createElement('span');
       quantity.className='pos-quantity-value';
       quantity.textContent=String(item.quantity);
-      controls.append(quantity);
-      controls.appendChild(makeButton('+','Add one '+item.name,function(){
+      stepper.append(quantity);
+      stepper.appendChild(makeButton('+','Add one '+item.name,function(){
         item.quantity++;
         renderCart();
       }));
+      controls.append(unitNote,stepper);
       line.append(top,controls);
       cartLines.appendChild(line);
     });
     emptyCart.hidden=lineCount>0;
-    countLabel.textContent=count+' '+(count===1?'item':'items');
+    if(countLabel){countLabel.textContent=count+' '+(count===1?'item':'items');}
+    if(countPill){
+      countPill.textContent=String(count);
+      countPill.classList.toggle('has-items',count>0);
+    }
+    if(clearCartBtn){clearCartBtn.disabled=count<1;}
     subtotalLabel.textContent='₱'+total.toFixed(2);
     totalLabel.textContent='₱'+total.toFixed(2);
   }
 
+  if(clearCartBtn){
+    clearCartBtn.addEventListener('click',function(){
+      cart.forEach(function(item){item.quantity=0;});
+      renderCart();
+    });
+  }
+
+  function applyFilters(){
+    var term=searchInput?searchInput.value.trim().toLowerCase():'';
+    var visibleCount=0;
+    productButtons.forEach(function(productButton){
+      var matchesCategory=activeCategory==='*' || productButton.dataset.category===activeCategory;
+      var matchesSearch=!term || productButton.dataset.productName.toLowerCase().indexOf(term)!==-1;
+      var show=matchesCategory && matchesSearch;
+      productButton.hidden=!show;
+      if(show){visibleCount++;}
+    });
+    if(noMatchEl){
+      noMatchEl.hidden=visibleCount>0 || productButtons.length===0;
+    }
+  }
+
   document.querySelectorAll('.pos-category-button').forEach(function(categoryButton){
     categoryButton.addEventListener('click',function(){
-      var category=categoryButton.dataset.categoryFilter;
+      activeCategory=categoryButton.dataset.categoryFilter;
       document.querySelectorAll('.pos-category-button').forEach(function(button){
         var active=button===categoryButton;
         button.classList.toggle('is-active',active);
         button.setAttribute('aria-pressed',active?'true':'false');
       });
-      productButtons.forEach(function(productButton){
-        productButton.hidden=category!=='*' && productButton.dataset.category!==category;
-      });
+      applyFilters();
     });
   });
+
+  if(searchInput){
+    searchInput.addEventListener('input',applyFilters);
+  }
 
   renderCart();
 })();

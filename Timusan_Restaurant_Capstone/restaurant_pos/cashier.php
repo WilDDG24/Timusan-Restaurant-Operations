@@ -1,7 +1,14 @@
 <?php
-require_once __DIR__.'/includes/db.php'; require_once __DIR__.'/includes/auth.php'; require_once __DIR__.'/includes/table_availability.php'; require_once __DIR__.'/includes/order_batches.php'; require_roles(['admin','cashier']);
+require_once __DIR__.'/includes/db.php'; require_once __DIR__.'/includes/auth.php'; require_once __DIR__.'/includes/table_availability.php'; require_once __DIR__.'/includes/order_batches.php'; require_once __DIR__.'/includes/receipt_printer.php'; require_roles(['admin','cashier']);
 ensure_order_batch_schema($pdo);
 ensure_order_cancel_schema($pdo);
+if(($_GET['action']??'')==='live_fingerprint'){
+  header('Content-Type: application/json; charset=utf-8');
+  $row=$pdo->query("SELECT COUNT(DISTINCT o.id) AS order_count,COALESCE(MAX(o.id),0) AS max_order_id,COALESCE(SUM(o.total),0) AS sum_total,COALESCE(SUM(o.bill_requested),0) AS bill_req_count,(SELECT COUNT(*) FROM order_batches ob JOIN orders o2 ON o2.id=ob.order_id WHERE o2.status IN ('open','submitted')) AS batch_count,(SELECT COALESCE(SUM(ob.kitchen_printed),0) FROM order_batches ob JOIN orders o2 ON o2.id=ob.order_id WHERE o2.status IN ('open','submitted')) AS printed_count FROM orders o WHERE o.status IN ('open','submitted')")->fetch();
+  $fp=implode('|',[$row['order_count'],$row['max_order_id'],$row['sum_total'],$row['bill_req_count'],$row['batch_count'],$row['printed_count']]);
+  echo json_encode(['fingerprint'=>$fp]);
+  exit;
+}
 $msg='';
 $msgType='info';
 $cashierFlash=$_SESSION['cashier_flash']??'';
@@ -50,10 +57,25 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['pay_order'])){
       if($o['table_id'])$pdo->prepare("UPDATE dining_tables SET status='available' WHERE id=?")->execute([$o['table_id']]);
       log_audit($pdo,'payment_recorded','Order #'.$oid.' · ₱'.number_format((float)$o['total'],2).' · '.$method);
       $pdo->commit();
+
+      $receiptOrderQuery=$pdo->prepare("SELECT o.id,o.total,t.table_name,waiter.full_name AS waiter_name,cashier.full_name AS cashier_name,p.amount_received,p.change_amount,p.payment_method,p.paid_at FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id JOIN users waiter ON waiter.id=o.waiter_id JOIN payments p ON p.order_id=o.id JOIN users cashier ON cashier.id=p.cashier_id WHERE o.id=?");
+      $receiptOrderQuery->execute([$oid]);
+      $receiptOrder=$receiptOrderQuery->fetch() ?: ['id'=>$oid,'total'=>$o['total'],'table_name'=>null,'waiter_name'=>'','cashier_name'=>$_SESSION['user']['name'],'amount_received'=>$received,'change_amount'=>$received-$o['total'],'payment_method'=>$method,'paid_at'=>date('Y-m-d H:i:s')];
+      $receiptItemsQuery=$pdo->prepare("SELECT p.name,SUM(oi.quantity) AS quantity,SUM(oi.line_total) AS line_total FROM order_items oi JOIN products p ON p.id=oi.product_id WHERE oi.order_id=? GROUP BY oi.product_id,p.name,oi.item_note,oi.unit_price ORDER BY MIN(oi.id)");
+      $receiptItemsQuery->execute([$oid]);
+      $receiptItems=$receiptItemsQuery->fetchAll();
+
+      $openDrawer=($method==='cash');
+      $printerStatus=send_receipt_and_open_drawer($receiptOrder,$receiptItems,$openDrawer);
+      $_SESSION['cashier_printer_status']=$printerStatus;
+      if(!empty($printerStatus['sent']) && $openDrawer){
+        log_audit($pdo,'cash_drawer_signal','Order #'.$oid.' · ESC/POS receipt printed & cash drawer opened');
+      }
+
       if($lowAlerts){
         $_SESSION['cashier_flash']='Payment for Order #'.$oid.' recorded. Restock / recount needed: '.implode(', ',$lowAlerts);
       }
-      header('Location: print_order.php?type=receipt&order_id='.$oid, true, 303);
+      header('Location: print_order.php?type=receipt&order_id='.$oid.'&drawer='.($openDrawer?'1':'0'), true, 303);
       exit;
     }catch(Throwable $e){$pdo->rollBack();$msg=$e->getMessage();$msgType='danger';}
   }
@@ -176,6 +198,12 @@ require __DIR__.'/includes/header.php';
 <div class="app-page-head"><div><span class="app-page-kicker">Payments</span><h1><?=h($cashierTitle)?></h1><p><?=h($cashierDescription)?></p></div><?php if($cashierView==='pending'):?><span class="badge rounded-pill text-bg-warning px-3 py-2"><?=count($orders)?> orders awaiting payment</span><?php endif;?></div>
 <?php if($cashierFlash):?><div class="alert alert-warning" role="status"><?=h($cashierFlash)?></div><?php endif;?>
 <?php if($msg):?><div class="alert alert-<?=h($msgType)?>" role="status"><?=h($msg)?></div><?php endif;?>
+<?php if(in_array($cashierView,['pending','tables'],true)):?>
+<div id="cashier-live-banner" class="alert alert-info d-none d-flex flex-wrap align-items-center justify-content-between gap-2" role="status">
+  <span>New order, addition, or bill update received.</span>
+  <button class="btn btn-sm btn-primary" type="button" onclick="window.location.reload()">Refresh now</button>
+</div>
+<?php endif;?>
 <nav class="dashboard-tabset mt-4" aria-label="Cashier sections">
   <ul class="nav nav-tabs app-dashboard-tabs">
     <?php foreach($cashierSections as $view=>$section):?>
@@ -187,7 +215,7 @@ require __DIR__.'/includes/header.php';
 <?php if($cashierView==='tables'):?>
 <section class="table-status-board mb-4" id="table-availability" aria-labelledby="table-status-title">
   <div class="table-status-heading">
-    <div><h2 id="table-status-title">Table availability</h2><p>Open and unpaid orders keep a table occupied. Refresh this page to update.</p></div>
+    <div><h2 id="table-status-title">Table availability</h2><p>Open and unpaid orders keep a table occupied. Updates automatically every 2 seconds. <span class="badge text-bg-success ms-1">Live sync</span></p></div>
     <div class="table-status-legend" aria-label="Table status legend">
       <span><span class="table-status-dot is-available" aria-hidden="true"></span>Available</span>
       <span><span class="table-status-dot is-partial" aria-hidden="true"></span>Partially occupied</span>
@@ -204,7 +232,7 @@ require __DIR__.'/includes/header.php';
 <?php if($cashierView==='pending'):?>
 <section class="cashier-queue-section" id="pending-orders" aria-labelledby="pending-orders-title">
   <div class="cashier-queue-heading">
-    <div><span class="cashier-queue-kicker">Payment queue</span><h2 id="pending-orders-title">Order Awaiting Payment</h2><p>Requested bills are prioritized. Printing a running bill does not record payment.</p></div>
+    <div><span class="cashier-queue-kicker">Payment queue</span><h2 id="pending-orders-title">Order Awaiting Payment</h2><p>Requested bills are prioritized. Updates automatically every 2 seconds. <span class="badge text-bg-success ms-1">Live sync</span></p></div>
     <span class="cashier-queue-count"><?=count($orders)?> <?=count($orders)===1?'order':'orders'?></span>
   </div>
   <?php if(!$orders):?><div class="cashier-queue-empty">No orders are waiting for payment.</div><?php else:?>
@@ -283,15 +311,17 @@ require __DIR__.'/includes/header.php';
         </div>
         <div class="cashier-order-payment">
           <h3>Payment</h3>
-          <form method="post" class="cashier-payment-form">
-            <?=csrf_field()?>
-            <input type="hidden" name="pay_order" value="<?=$o['id']?>">
-            <label class="visually-hidden" for="amount-received-<?=$o['id']?>">Amount received</label>
-            <input id="amount-received-<?=$o['id']?>" class="form-control" type="number" name="amount_received" step=".01" min="<?=$o['total']?>" placeholder="Amount received" required>
-            <label class="visually-hidden" for="payment-method-<?=$o['id']?>">Payment method</label>
-            <select id="payment-method-<?=$o['id']?>" class="form-select" name="payment_method"><option>cash</option><option>gcash</option><option>card</option><option>other</option></select>
-            <button class="btn btn-success" type="submit">Record payment</button>
-          </form>
+          <?php $isBillReq=(int)$o['bill_requested']===1;?>
+          <button
+            class="btn <?=$isBillReq?'btn-success':'btn-outline-success'?> w-100 mb-2 js-open-pay-modal"
+            type="button"
+            data-bs-toggle="modal"
+            data-bs-target="#cashierPayModal"
+            data-order-id="<?=$o['id']?>"
+            data-order-table="<?=h($o['table_name']??'Takeout')?>"
+            data-order-total="<?=h(number_format((float)$o['total'],2,'.',''))?>"
+          ><?=$isBillReq?'Pay (Bill Requested)':'Pay'?></button>
+          <p class="small text-muted mb-2">Confirming payment prints the receipt and triggers the cash drawer for cash sales.</p>
           <div class="cashier-order-print-actions">
             <?php foreach($unprintedAdditions as $pendingAddition):?>
             <a class="btn btn-warning" href="print_order.php?type=kitchen&amp;order_id=<?=$o['id']?>&amp;batch_id=<?=$pendingAddition['id']?>" target="_blank" rel="noopener">Print addition #<?=(int)$pendingAddition['batch_number']?> to kitchen</a>
@@ -313,6 +343,53 @@ require __DIR__.'/includes/header.php';
   </div>
   <?php endif;?>
 </section>
+<div class="modal fade" id="cashierPayModal" tabindex="-1" aria-labelledby="cashierPayModalTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content bg-white text-dark">
+      <form method="post" id="cashier-pay-modal-form">
+        <?=csrf_field()?>
+        <input type="hidden" name="pay_order" id="pay-modal-order-id" value="">
+        <div class="modal-header">
+          <h3 class="modal-title h5 mb-0" id="cashierPayModalTitle">Confirm Payment</h3>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="d-flex justify-content-between align-items-center p-3 rounded border bg-light mb-3">
+            <div>
+              <div class="small text-muted" id="pay-modal-meta">Order #—</div>
+              <div class="fw-semibold">Calculated Total</div>
+            </div>
+            <strong class="fs-4 text-success" id="pay-modal-total-display">₱0.00</strong>
+          </div>
+          <div class="mb-3">
+            <label class="form-label text-dark" for="pay-modal-method">Payment Method</label>
+            <select id="pay-modal-method" class="form-select bg-white text-dark border-secondary-subtle" name="payment_method">
+              <option value="cash">Cash (opens cash drawer)</option>
+              <option value="gcash">GCash</option>
+              <option value="card">Card</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div class="mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <label class="form-label text-dark mb-0" for="pay-modal-received">Amount Received (₱)</label>
+              <button type="button" class="btn btn-link btn-sm p-0" id="pay-modal-exact-btn">Exact amount</button>
+            </div>
+            <input id="pay-modal-received" class="form-control bg-white text-dark border-secondary-subtle" type="number" name="amount_received" step=".01" min="0" required>
+          </div>
+          <div class="d-flex justify-content-between align-items-center p-2 px-3 rounded border bg-light">
+            <span>Change</span>
+            <strong id="pay-modal-change-display">₱0.00</strong>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-success" id="pay-modal-submit-btn">Confirm Payment &amp; Open Drawer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
 <?php endif;?>
 <?php if($cashierView==='paid'):?>
 <section class="mt-4" id="paid-orders">
@@ -332,5 +409,98 @@ require __DIR__.'/includes/header.php';
   <div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>Transaction</th><th>Paid at</th><th>Order</th><th>Table</th><th>Waiter</th><th>Cashier</th><th>Total</th><th>Received</th><th>Change</th><th>Method</th><th>Actions</th></tr></thead><tbody><?php foreach($paidOrders as $paid):$isVoided=$paid['order_status']==='cancelled';?><tr><td class="fw-semibold">#<?=$paid['payment_id']?></td><td><?=h($paid['paid_at_display'])?></td><td>#<?=$paid['id']?><?php if($isVoided):?> <span class="badge text-bg-danger">Voided</span><?php endif;?></td><td><?=h($paid['table_name']??'Takeout')?></td><td><?=h($paid['waiter_name'])?></td><td><?=h($paid['cashier_name'])?></td><td>₱<?=number_format((float)$paid['total'],2)?></td><td>₱<?=number_format((float)$paid['amount_received'],2)?></td><td>₱<?=number_format((float)$paid['change_amount'],2)?></td><td><?=h($paid['payment_method'])?></td><td><?php if($isVoided):?><div class="small text-muted"><?=h($paid['cancel_reason'])?></div><?php else:?><div class="d-flex flex-wrap gap-2 align-items-center"><a class="btn btn-outline-primary btn-sm" href="print_order.php?type=receipt&amp;order_id=<?=$paid['id']?>" target="_blank" rel="noopener">Print receipt</a><?php if($isAdmin):?><form method="post" class="d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="void_order" value="<?=$paid['id']?>"><input class="form-control form-control-sm" name="void_reason" maxlength="255" placeholder="Void reason" style="min-width:130px;" required><button class="btn btn-outline-danger btn-sm text-nowrap" type="submit" onclick="return confirm('Void this paid order? Stock and daily consumption for this order will be reversed.')">Void</button></form><?php endif;?></div><?php endif;?></td></tr><?php endforeach;?></tbody></table></div>
   <?php endif;?>
 </section>
+<?php endif;?>
+<?php if(in_array($cashierView,['pending','tables'],true)):?>
+<script>
+(function(){
+  let baseline=null;
+  const banner=document.getElementById('cashier-live-banner');
+
+  const payModal=document.getElementById('cashierPayModal');
+  const payOrderIdInput=document.getElementById('pay-modal-order-id');
+  const payMetaEl=document.getElementById('pay-modal-meta');
+  const payTotalEl=document.getElementById('pay-modal-total-display');
+  const payMethodEl=document.getElementById('pay-modal-method');
+  const payReceivedEl=document.getElementById('pay-modal-received');
+  const payChangeEl=document.getElementById('pay-modal-change-display');
+  const payExactBtn=document.getElementById('pay-modal-exact-btn');
+  const paySubmitBtn=document.getElementById('pay-modal-submit-btn');
+  let activeOrderTotal=0;
+
+  function updatePayCalculations(){
+    const rec=parseFloat(payReceivedEl?payReceivedEl.value:'0');
+    const change=!Number.isNaN(rec) && rec>=activeOrderTotal?(rec-activeOrderTotal):0;
+    if(payChangeEl){ payChangeEl.textContent='₱'+change.toFixed(2); }
+    if(paySubmitBtn && payMethodEl){
+      paySubmitBtn.textContent=payMethodEl.value==='cash'?'Confirm Payment & Open Drawer':'Confirm Payment & Print Receipt';
+    }
+  }
+
+  document.querySelectorAll('.js-open-pay-modal').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      activeOrderTotal=parseFloat(btn.dataset.orderTotal||'0')||0;
+      if(payOrderIdInput){ payOrderIdInput.value=btn.dataset.orderId||''; }
+      if(payMetaEl){ payMetaEl.textContent='Order #'+(btn.dataset.orderId||'')+' · '+(btn.dataset.orderTable||'Takeout'); }
+      if(payTotalEl){ payTotalEl.textContent='₱'+activeOrderTotal.toFixed(2); }
+      if(payMethodEl){ payMethodEl.value='cash'; }
+      if(payReceivedEl){
+        payReceivedEl.min=activeOrderTotal.toFixed(2);
+        payReceivedEl.value='';
+      }
+      updatePayCalculations();
+    });
+  });
+
+  if(payMethodEl){
+    payMethodEl.addEventListener('change',function(){
+      if(payMethodEl.value!=='cash' && payReceivedEl && activeOrderTotal>0){
+        payReceivedEl.value=activeOrderTotal.toFixed(2);
+      }
+      updatePayCalculations();
+    });
+  }
+  if(payReceivedEl){ payReceivedEl.addEventListener('input',updatePayCalculations); }
+  if(payExactBtn){
+    payExactBtn.addEventListener('click',function(){
+      if(payReceivedEl){ payReceivedEl.value=activeOrderTotal.toFixed(2); payReceivedEl.focus(); }
+      updatePayCalculations();
+    });
+  }
+
+  function isCashierTyping(){
+    if(payModal && payModal.classList.contains('show')){ return true; }
+    const inputs=document.querySelectorAll('.cashier-order-payment input, .cashier-order-payment textarea');
+    for(let i=0;i<inputs.length;i++){
+      const el=inputs[i];
+      if(document.activeElement===el || (el.value && el.value.trim()!=='')){
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async function checkUpdates(){
+    try{
+      const resp=await fetch('cashier.php?action=live_fingerprint',{cache:'no-store'});
+      if(!resp.ok){ return; }
+      const data=await resp.json();
+      if(baseline===null){
+        baseline=data.fingerprint;
+        return;
+      }
+      if(data.fingerprint!==baseline){
+        if(isCashierTyping()){
+          if(banner){ banner.classList.remove('d-none'); }
+        } else {
+          window.location.reload();
+        }
+      }
+    }catch(e){}
+  }
+
+  checkUpdates();
+  setInterval(checkUpdates,2000);
+})();
+</script>
 <?php endif;?>
 <?php require __DIR__.'/includes/footer.php'; ?>

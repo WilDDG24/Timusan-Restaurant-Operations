@@ -81,21 +81,30 @@ function load_restock_ingredients(PDO $pdo): array
     $reorder = (float)$row['reorder_level'];
     $weekRestock = (float)($row['recommended_week_restock'] ?? 0);
     $dayRestock = (float)($row['recommended_restock'] ?? 0);
+    $predWeek = (float)($row['predicted_week_consumption'] ?? 0);
+    $predDay = (float)($row['predicted_consumption'] ?? 0);
     $isLow = $stock <= $reorder;
     $shortfall = max(0.0, $reorder - $stock);
 
     $row['is_low_stock'] = $isLow;
     $row['shortfall_to_reorder'] = $shortfall;
+    $row['tomorrow_min_restock'] = $dayRestock;
+
+    $avgDaily = $predWeek > 0 ? ($predWeek / 7.0) : ($predDay > 0 ? $predDay : 0.0);
+    $row['current_days_supply'] = $avgDaily > 0 ? round(max(0.0, $stock) / $avgDaily, 1) : null;
 
     if ($weekRestock > 0) {
       $row['suggested_restock'] = $weekRestock;
       $row['restock_basis'] = 'ML 7-day forecast';
+      $row['coverage_label'] = 'Covers 7 days + buffer';
     } elseif ($dayRestock > 0) {
       $row['suggested_restock'] = $dayRestock;
       $row['restock_basis'] = 'ML next-day forecast';
+      $row['coverage_label'] = 'Covers tomorrow + buffer';
     } else {
       $row['suggested_restock'] = $shortfall;
       $row['restock_basis'] = $shortfall > 0 ? 'Below reorder level' : 'At reorder level';
+      $row['coverage_label'] = 'Brings stock to reorder level';
     }
 
     $restockBy = $row['restock_by_date'] ?? null;

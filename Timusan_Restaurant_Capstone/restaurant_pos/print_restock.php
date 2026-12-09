@@ -22,6 +22,7 @@ $generatedAt=date('M j, Y g:i A');
     <div class="print-meta mb-3">
       <div><span>Generated</span><strong><?=h($generatedAt)?></strong></div>
       <div><span>Prepared by</span><strong><?=h($_SESSION['user']['name'])?> (<?=h(ucfirst($_SESSION['user']['role']))?>)</strong></div>
+      <div><span>Coverage</span><strong>7-day (1-week) forecast + reorder buffer</strong></div>
       <div><span>Items to restock</span><strong><?=count($items)?></strong></div>
     </div>
     <?php if(!$items):?>
@@ -49,8 +50,17 @@ $generatedAt=date('M j, Y g:i A');
             </td>
             <td class="text-end text-nowrap"><?=number_format((float)$item['current_stock'],2)?> <?=h($item['unit'])?></td>
             <td class="text-end text-nowrap"><?=number_format((float)$item['reorder_level'],2)?> <?=h($item['unit'])?></td>
-            <td class="text-end text-nowrap"><strong><?=number_format((float)$item['suggested_restock'],2)?> <?=h($item['unit'])?></strong></td>
-            <td class="text-nowrap"><?=h($item['restock_by_display'])?></td>
+            <td class="text-end text-nowrap">
+              <strong><?=number_format((float)$item['suggested_restock'],2)?> <?=h($item['unit'])?></strong>
+              <div class="print-report-sub"><?=h($item['coverage_label'])?></div>
+              <?php if((float)$item['tomorrow_min_restock']>0 && (float)$item['tomorrow_min_restock']<(float)$item['suggested_restock']):?>
+              <div class="print-report-sub">Tomorrow min: <?=number_format((float)$item['tomorrow_min_restock'],2)?> <?=h($item['unit'])?></div>
+              <?php endif;?>
+            </td>
+            <td class="text-nowrap">
+              <strong><?=h($item['restock_by_display'])?></strong>
+              <div class="print-report-sub"><?=$item['current_days_supply']!==null?('~'.h($item['current_days_supply']).' days left'):'No sales history yet'?></div>
+            </td>
             <td class="text-nowrap"><?=h($item['urgency'])?></td>
           </tr>
           <?php endforeach;?>

@@ -2,7 +2,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Timusan Restaurant System</title>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<link href="app.css?v=20261203-add-order" rel="stylesheet">
+<link href="app.css?v=20261210-pos-tablet" rel="stylesheet">
 </head><body class="<?=!empty($_SESSION['user'])?'app-shell':''?>">
 <?php if(!empty($_SESSION['user'])):$currentPage=basename($_SERVER['PHP_SELF']);$role=$_SESSION['user']['role'];$waiterRecentOrdersPage=$role==='waiter' && $currentPage==='dashboard.php' && ($_GET['view']??'')==='recent-orders';?>
 <aside class="offcanvas-lg offcanvas-start app-sidebar" tabindex="-1" id="appSidebar" aria-labelledby="appSidebarTitle">

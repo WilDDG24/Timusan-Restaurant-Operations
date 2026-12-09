@@ -7,6 +7,8 @@ Timusan_Restaurant_Capstone/machine_learning/models/*.joblib
 Timusan_Restaurant_Capstone/machine_learning/models/training_report.json
 .vscode/
 .env
+Timusan_Restaurant_Capstone/machine_learning/.env
+Timusan_Restaurant_Capstone/database/timusan_pos_cloud_export.sql
 *.log
 .DS_Store
 Thumbs.db
