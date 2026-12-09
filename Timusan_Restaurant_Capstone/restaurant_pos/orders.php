@@ -95,7 +95,7 @@ foreach($tables as $table){ $tableGroups[$table['table_group']][]=$table; }
 $role=$_SESSION['user']['role'];
 require __DIR__.'/includes/header.php';
 ?>
-<?php if($role==='waiter'):?><div class="waiter-station pos-tablet-page"><?php endif;?>
+<div class="pos-tablet-page">
 <?php if($msg):?><div class="alert alert-info mb-3" role="status"><?=h($msg)?></div><?php endif;?>
 <form method="post" class="waiter-pos pos-tablet-shell" id="new-order"><?=csrf_field()?>
 <div class="pos-tablet-workspace">
@@ -345,5 +345,5 @@ require __DIR__.'/includes/header.php';
   renderCart();
 })();
 </script>
-<?php if($role==='waiter'):?></div><?php endif;?>
+</div>
 <?php require __DIR__.'/includes/footer.php'; ?>
