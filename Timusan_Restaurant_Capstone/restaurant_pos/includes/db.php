@@ -16,6 +16,14 @@ $options = [
 ];
 if (getenv('DB_SSL') === '1') {
   $ca = getenv('DB_SSL_CA');
+  if ($ca === false || $ca === '') {
+    foreach (['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem'] as $candidate) {
+      if (is_file($candidate)) {
+        $ca = $candidate;
+        break;
+      }
+    }
+  }
   if ($ca !== false && $ca !== '') {
     $options[PDO::MYSQL_ATTR_SSL_CA] = $ca;
   } else {
@@ -25,5 +33,6 @@ if (getenv('DB_SSL') === '1') {
 try {
   $pdo = new PDO($dsn, $user, $pass, $options);
 } catch (PDOException $e) {
+  error_log('DB connection error: ' . $e->getMessage());
   exit('Database connection failed. Check includes/db.php or environment variables and import database/schema.sql.');
 }
