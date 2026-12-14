@@ -116,7 +116,14 @@ $statusFilterInput=is_scalar($_GET['status']??null)?(string)$_GET['status']:'all
 $validFilters=['all','pending','approved','received','rejected'];
 $statusFilter=in_array($statusFilterInput,$validFilters,true)?$statusFilterInput:'all';
 
-$ingredients=$pdo->query("SELECT i.*,sl.name AS location_name FROM ingredients i LEFT JOIN storage_locations sl ON sl.id=i.storage_location_id WHERE i.active=1 ORDER BY i.name")->fetchAll();
+$ingredients=$pdo->query("SELECT i.*,sl.name AS location_name,sl.station AS location_station FROM ingredients i LEFT JOIN storage_locations sl ON sl.id=i.storage_location_id WHERE i.active=1 ORDER BY (i.current_stock<=i.reorder_level) DESC, i.name")->fetchAll();
+$prStations=[];
+$prLowStockCount=0;
+foreach($ingredients as $ing){
+  if((float)$ing['current_stock']<=(float)$ing['reorder_level']){ $prLowStockCount++; }
+  $st=trim((string)($ing['location_station']??''));
+  if($st!=='' && !in_array($st,$prStations,true)){ $prStations[]=$st; }
+}
 
 $whereSql=$statusFilter==='all'?'':' WHERE pr.status='.$pdo->quote($statusFilter);
 $requests=$pdo->query("
@@ -192,33 +199,56 @@ require __DIR__.'/includes/header.php';
             <input id="pr-notes" class="form-control" name="notes" maxlength="500" placeholder="e.g. Opening kitchen/bar/pastry beginning inventory">
           </div>
         </div>
-        <div class="table-responsive mb-3">
-          <table class="table table-sm align-middle mb-0 kitchen-items-table" id="pr-items-table">
-            <thead>
-              <tr>
-                <th>Ingredient (Current stock · Unit · Container)</th>
-                <th style="width:180px;">Needed Qty</th>
-                <th style="width:90px;" class="text-end">Action</th>
-              </tr>
-            </thead>
-            <tbody id="pr-rows">
-              <tr class="pr-row">
-                <td>
-                  <select class="form-select" name="ingredient_id[]" required>
-                    <option value="">Select ingredient...</option>
-                    <?php foreach($ingredients as $ing):?>
-                    <option value="<?=$ing['id']?>"><?=h($ing['name'])?> (Stock: <?=h($ing['current_stock'])?> <?=h($ing['unit'])?><?=$ing['location_name']?' · '.h($ing['location_name']):''?>)</option>
-                    <?php endforeach;?>
-                  </select>
-                </td>
-                <td><input class="form-control" type="number" step=".001" min=".001" name="quantity[]" placeholder="0.000" required></td>
-                <td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger pr-remove-row" disabled>Remove</button></td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="pr-picker-toolbar mb-3">
+          <div class="pr-picker-search-wrap">
+            <input type="search" id="pr-search" class="form-control" placeholder="Search ingredient or container..." aria-label="Search ingredients" autocomplete="off">
+          </div>
+          <div class="pr-picker-actions">
+            <button type="button" class="btn btn-sm btn-outline-warning" id="pr-fill-low"<?=$prLowStockCount<1?' disabled':''?>>Fill Low-Stock (<?=$prLowStockCount?>)</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="pr-clear-all">Clear</button>
+          </div>
         </div>
-        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center kitchen-form-footer">
-          <button type="button" class="btn btn-outline-secondary" id="pr-add-row">+ Add another ingredient</button>
+        <div class="pr-picker-pills mb-3" role="group" aria-label="Filter ingredients">
+          <button type="button" class="btn btn-sm btn-primary pr-filter-pill is-active" data-filter="all">All (<?=count($ingredients)?>)</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary pr-filter-pill" data-filter="low">Low Stock (<?=$prLowStockCount?>)</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary pr-filter-pill" data-filter="selected">Selected (<span id="pr-pill-selected-count">0</span>)</button>
+          <?php foreach($prStations as $stName):?>
+            <button type="button" class="btn btn-sm btn-outline-secondary pr-filter-pill" data-filter="station:<?=h($stName)?>"><?=h($stName)?></button>
+          <?php endforeach;?>
+        </div>
+        <div id="pr-picker-error" class="alert alert-warning py-2 px-3 small mb-3" role="alert" hidden>Enter a quantity for at least one ingredient before sending.</div>
+        <div class="pr-picker-list mb-3" id="pr-picker-list">
+          <?php foreach($ingredients as $ing):
+            $cur=(float)$ing['current_stock'];
+            $reord=(float)$ing['reorder_level'];
+            $isLow=$cur<=$reord;
+            $suggestedQty=$isLow?max(1.0,round(($reord-$cur)>0?($reord-$cur):max($reord,1.0),3)):0.0;
+          ?>
+          <div class="pr-picker-row<?=$isLow?' is-low':''?>" data-id="<?=$ing['id']?>" data-name="<?=h(strtolower($ing['name'].' '.($ing['location_name']??'')))?>" data-low="<?=$isLow?'1':'0'?>" data-station="<?=h($ing['location_station']??'')?>" data-suggested="<?=h((string)$suggestedQty)?>">
+            <div class="pr-picker-info">
+              <div class="pr-picker-title-line">
+                <strong class="pr-picker-name"><?=h($ing['name'])?></strong>
+                <?php if($isLow):?><span class="badge rounded-pill text-bg-warning">Low</span><?php endif;?>
+              </div>
+              <div class="pr-picker-meta">
+                <span>Stock: <?=h($ing['current_stock'])?> <?=h($ing['unit'])?></span>
+                <span>· Reorder: <?=h($ing['reorder_level'])?> <?=h($ing['unit'])?></span>
+                <?php if(!empty($ing['location_name'])):?><span>· <?=h($ing['location_name'])?></span><?php endif;?>
+              </div>
+            </div>
+            <div class="pr-picker-qty-box">
+              <button type="button" class="btn btn-outline-secondary pr-qty-dec" aria-label="Decrease <?=h($ing['name'])?>">−</button>
+              <input type="number" class="form-control pr-qty-input" step="any" min="0" value="" placeholder="0" aria-label="Quantity for <?=h($ing['name'])?> (<?=h($ing['unit'])?>)">
+              <span class="pr-qty-unit"><?=h($ing['unit'])?></span>
+              <button type="button" class="btn btn-outline-secondary pr-qty-inc" aria-label="Increase <?=h($ing['name'])?>">+</button>
+            </div>
+          </div>
+          <?php endforeach;?>
+          <div id="pr-no-match" class="text-center text-muted py-3 small" hidden>No ingredients match this filter.</div>
+        </div>
+        <div id="pr-hidden-fields"></div>
+        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center kitchen-form-footer pr-picker-footer">
+          <div class="pr-selected-summary" id="pr-selected-summary">0 ingredients selected</div>
           <button type="submit" class="btn btn-primary">Send Request to Manager</button>
         </div>
       </form>
@@ -302,28 +332,134 @@ require __DIR__.'/includes/header.php';
 
 <script>
 (function(){
-  const tbody=document.getElementById('pr-rows');
-  const addBtn=document.getElementById('pr-add-row');
-  if(!tbody || !addBtn){return;}
-  function updateRemoveState(){
-    const btns=tbody.querySelectorAll('.pr-remove-row');
-    btns.forEach(function(b){ b.disabled=btns.length<=1; });
+  const form=document.getElementById('pr-create-form');
+  const list=document.getElementById('pr-picker-list');
+  if(!form || !list){return;}
+  const rows=Array.from(list.querySelectorAll('.pr-picker-row'));
+  const searchInput=document.getElementById('pr-search');
+  const filterPills=Array.from(document.querySelectorAll('.pr-filter-pill'));
+  const fillLowBtn=document.getElementById('pr-fill-low');
+  const clearAllBtn=document.getElementById('pr-clear-all');
+  const summaryEl=document.getElementById('pr-selected-summary');
+  const pillCountEl=document.getElementById('pr-pill-selected-count');
+  const noMatchEl=document.getElementById('pr-no-match');
+  const hiddenFields=document.getElementById('pr-hidden-fields');
+  const errorEl=document.getElementById('pr-picker-error');
+  let activeFilter='all';
+
+  function getQty(row){
+    const val=parseFloat(row.querySelector('.pr-qty-input').value);
+    return Number.isFinite(val) && val>0 ? val : 0;
   }
-  addBtn.addEventListener('click',function(){
-    const first=tbody.querySelector('.pr-row');
-    if(!first){return;}
-    const clone=first.cloneNode(true);
-    clone.querySelector('select').value='';
-    clone.querySelector('input').value='';
-    tbody.appendChild(clone);
-    updateRemoveState();
+
+  function applyFilters(){
+    const q=(searchInput?searchInput.value:'').trim().toLowerCase();
+    let visible=0;
+    rows.forEach(function(row){
+      const qty=getQty(row);
+      const matchesQuery=!q || row.dataset.name.indexOf(q)!==-1;
+      let matchesFilter=true;
+      if(activeFilter==='low'){ matchesFilter=row.dataset.low==='1'; }
+      else if(activeFilter==='selected'){ matchesFilter=qty>0; }
+      else if(activeFilter.indexOf('station:')===0){ matchesFilter=row.dataset.station===activeFilter.slice(8); }
+      const show=matchesQuery && matchesFilter;
+      row.hidden=!show;
+      if(show){ visible++; }
+    });
+    if(noMatchEl){ noMatchEl.hidden=visible>0; }
+  }
+
+  function updateSummary(){
+    let selected=0;
+    rows.forEach(function(row){
+      const qty=getQty(row);
+      row.classList.toggle('is-selected',qty>0);
+      if(qty>0){ selected++; }
+    });
+    if(summaryEl){
+      summaryEl.textContent=selected===0?'0 ingredients selected':(selected+(selected===1?' ingredient selected':' ingredients selected'));
+    }
+    if(pillCountEl){ pillCountEl.textContent=String(selected); }
+    if(selected>0 && errorEl){ errorEl.hidden=true; }
+    if(activeFilter==='selected'){ applyFilters(); }
+  }
+
+  list.addEventListener('click',function(e){
+    const dec=e.target.closest('.pr-qty-dec');
+    const inc=e.target.closest('.pr-qty-inc');
+    if(!dec && !inc){return;}
+    const row=e.target.closest('.pr-picker-row');
+    const input=row.querySelector('.pr-qty-input');
+    const cur=getQty(row);
+    if(inc){
+      input.value=String(Number((cur+1).toFixed(3)));
+    } else if(dec){
+      const next=Math.max(0,Number((cur-1).toFixed(3)));
+      input.value=next>0?String(next):'';
+    }
+    updateSummary();
   });
-  tbody.addEventListener('click',function(e){
-    const btn=e.target.closest('.pr-remove-row');
-    if(!btn || tbody.querySelectorAll('.pr-row').length<=1){return;}
-    btn.closest('.pr-row').remove();
-    updateRemoveState();
+
+  list.addEventListener('input',function(e){
+    if(e.target.classList.contains('pr-qty-input')){ updateSummary(); }
   });
+
+  filterPills.forEach(function(pill){
+    pill.addEventListener('click',function(){
+      activeFilter=pill.dataset.filter;
+      filterPills.forEach(function(p){
+        const active=p===pill;
+        p.classList.toggle('is-active',active);
+        p.classList.toggle('btn-primary',active);
+        p.classList.toggle('btn-outline-secondary',!active);
+      });
+      applyFilters();
+    });
+  });
+
+  if(searchInput){ searchInput.addEventListener('input',applyFilters); }
+
+  if(fillLowBtn){
+    fillLowBtn.addEventListener('click',function(){
+      rows.forEach(function(row){
+        if(row.dataset.low==='1' && getQty(row)===0){
+          const sug=parseFloat(row.dataset.suggested)||1;
+          row.querySelector('.pr-qty-input').value=String(sug);
+        }
+      });
+      updateSummary();
+    });
+  }
+
+  if(clearAllBtn){
+    clearAllBtn.addEventListener('click',function(){
+      rows.forEach(function(row){ row.querySelector('.pr-qty-input').value=''; });
+      updateSummary();
+    });
+  }
+
+  form.addEventListener('submit',function(e){
+    hiddenFields.replaceChildren();
+    let count=0;
+    rows.forEach(function(row){
+      const qty=getQty(row);
+      if(qty<=0){return;}
+      const idIn=document.createElement('input');
+      idIn.type='hidden'; idIn.name='ingredient_id[]'; idIn.value=row.dataset.id;
+      const qtyIn=document.createElement('input');
+      qtyIn.type='hidden'; qtyIn.name='quantity[]'; qtyIn.value=String(qty);
+      hiddenFields.append(idIn,qtyIn);
+      count++;
+    });
+    if(count<1){
+      e.preventDefault();
+      if(errorEl){ errorEl.hidden=false; }
+      if(searchInput){ searchInput.focus(); }
+    }
+  });
+
+  updateSummary();
+  applyFilters();
 })();
 </script>
 <?php require __DIR__.'/includes/footer.php'; ?>
