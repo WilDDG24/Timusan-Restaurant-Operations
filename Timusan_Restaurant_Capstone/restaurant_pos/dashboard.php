@@ -1,6 +1,7 @@
 <?php
-require_once __DIR__.'/includes/db.php'; require_once __DIR__.'/includes/auth.php'; require_once __DIR__.'/includes/order_batches.php'; require_once __DIR__.'/includes/restock_list.php'; require_login();
+require_once __DIR__.'/includes/db.php'; require_once __DIR__.'/includes/auth.php'; require_once __DIR__.'/includes/order_batches.php'; require_once __DIR__.'/includes/restock_list.php'; require_once __DIR__.'/includes/kitchen_ops.php'; require_login();
 ensure_order_batch_schema($pdo);
+ensure_kitchen_ops_schema($pdo);
 $role=$_SESSION['user']['role'];
 $userId=(int)$_SESSION['user']['id'];
 $waiterRecentOrdersView=$role==='waiter' && ($_GET['view']??'')==='recent-orders';
@@ -66,6 +67,13 @@ if($role==='waiter'){
   ];
   $stockItems=$pdo->query("SELECT id,name,unit,current_stock,reorder_level FROM ingredients WHERE active=1 ORDER BY (current_stock<=reorder_level) DESC,name LIMIT 12")->fetchAll();
   $recentMovements=$pdo->query("SELECT m.created_at,m.movement_type,m.quantity_change,m.reference_text,i.name,i.unit FROM inventory_movements m JOIN ingredients i ON i.id=m.ingredient_id ORDER BY m.id DESC LIMIT 10")->fetchAll();
+} elseif($role==='head_chef' || $role==='kitchen_staff'){
+  $stats=[
+    'ingredients'=>(int)$pdo->query("SELECT COUNT(*) FROM ingredients WHERE active=1")->fetchColumn(),
+    'low'=>(int)$pdo->query("SELECT COUNT(*) FROM ingredients WHERE current_stock<=reorder_level AND active=1")->fetchColumn(),
+    'pr_pending'=>$role==='head_chef'?(int)$pdo->query("SELECT COUNT(*) FROM purchase_requests WHERE status='pending'")->fetchColumn():0,
+    'sr_pending'=>$role==='kitchen_staff'?(int)$pdo->query("SELECT COUNT(*) FROM stock_requests WHERE status='pending' AND requested_by=$userId")->fetchColumn():(int)$pdo->query("SELECT COUNT(*) FROM stock_requests WHERE status='pending'")->fetchColumn()
+  ];
 } else {
   $stats=[
     'products'=>(int)$pdo->query("SELECT COUNT(*) FROM products")->fetchColumn(),
@@ -81,7 +89,9 @@ $dashboardTitles=[
   'admin'=>['Restaurant overview','System-wide performance and shortcuts to your management tools.'],
   'waiter'=>['Waiter POS','Start an order, add one whole-order customization note, and send it to the cashier.'],
   'cashier'=>['Cashier dashboard','Track the payment queue, take payments, and print kitchen tickets or customer receipts.'],
-  'inventory'=>['Inventory dashboard','Monitor stock, record movements, and review ingredient demand predictions.']
+  'inventory'=>['Inventory dashboard','Monitor stock, record movements, and review ingredient demand predictions.'],
+  'head_chef'=>['Head Chef workspace','Submit beginning stock purchase requests, manage stock room requisitions, and inspect storage containers.'],
+  'kitchen_staff'=>['Kitchen Staff workspace','Request ingredients from the stock room and track Manager approvals.']
 ];
 [$dashboardTitle,$dashboardDescription]=$dashboardTitles[$role]??$dashboardTitles['admin'];
 require __DIR__.'/includes/header.php';
@@ -153,6 +163,24 @@ require __DIR__.'/includes/header.php';
   </div>
 </section>
 
+<?php elseif($role==='head_chef' || $role==='kitchen_staff'):?>
+<div class="row g-3">
+  <?php if($role==='head_chef'):?>
+  <div class="col-sm-6 col-xl-4"><div class="card app-stat-card app-stat-unpaid"><div class="card-body"><div class="app-stat-label">Pending purchase requests</div><div class="app-stat-value"><?=$stats['pr_pending']?></div><div class="app-stat-caption">Awaiting Manager approval</div></div></div></div>
+  <?php endif;?>
+  <div class="col-sm-6 col-xl-4"><div class="card app-stat-card app-stat-unpaid"><div class="card-body"><div class="app-stat-label">Pending stock requests</div><div class="app-stat-value"><?=$stats['sr_pending']?></div><div class="app-stat-caption">Awaiting stock room release</div></div></div></div>
+  <?php if($role==='head_chef'):?>
+  <div class="col-sm-6 col-xl-4"><div class="card app-stat-card app-stat-low"><div class="card-body"><div class="app-stat-label">Low-stock ingredients</div><div class="app-stat-value"><?=$stats['low']?></div><div class="app-stat-caption">Out of <?=$stats['ingredients']?> active ingredients</div></div></div></div>
+  <?php endif;?>
+</div>
+<div class="row g-3 mt-2">
+  <?php if($role==='head_chef'):?>
+  <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="purchase_requests.php"><span class="app-module-icon">PO</span><strong>Purchase Requests</strong><span>Submit beginning stock or restock lists to the Manager.</span></a></div>
+  <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="inventory.php"><span class="app-module-icon">INV</span><strong>Inventory &amp; Containers</strong><span>Inspect chillers, freezers, and dry pantry racks.</span></a></div>
+  <?php endif;?>
+  <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="stock_requests.php"><span class="app-module-icon">SR</span><strong>Stock Room Requests</strong><span>Request ingredients from the stock room with Manager sign-off.</span></a></div>
+</div>
+
 <?php else:?>
 <div class="row g-3">
 <?php foreach(['Menu products'=>['products','Active menu catalog','M'],'Ingredients'=>['ingredients','Inventory records','I'],'Unpaid orders'=>['unpaid','Awaiting payment','O'],'Low-stock ingredients'=>['low','At or below reorder level','!']] as $label=>$stat):$key=$stat[0];?>
@@ -172,6 +200,8 @@ require __DIR__.'/includes/header.php';
         <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="orders.php"><span class="app-module-icon">01</span><strong>Orders</strong><span>Create or review restaurant orders.</span></a></div>
         <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="cashier.php"><span class="app-module-icon">02</span><strong>Cashier</strong><span>Take payments and print kitchen tickets or receipts.</span></a></div>
         <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="inventory.php"><span class="app-module-icon">03</span><strong>Inventory</strong><span>Record stock movement and review levels.</span></a></div>
+        <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="purchase_requests.php"><span class="app-module-icon">04</span><strong>Purchase Requests</strong><span>Approve Head Chef beginning stock &amp; restock orders.</span></a></div>
+        <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="stock_requests.php"><span class="app-module-icon">05</span><strong>Stock Room Requests</strong><span>Approve kitchen &amp; station stock room releases.</span></a></div>
         <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="predictions.php"><span class="app-module-icon">ML</span><strong>Demand predictions</strong><span>Review demand forecasts and restock suggestions.</span></a></div>
       </div>
     </div>

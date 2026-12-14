@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__.'/includes/db.php'; require_once __DIR__.'/includes/auth.php'; require_roles(['admin']);
 require_once __DIR__.'/includes/recipe_ocr.php';
+require_once __DIR__.'/includes/kitchen_ops.php';
+ensure_kitchen_ops_schema($pdo);
 $msg=''; $msgType='success'; $ingredientRows=[['name'=>'','unit'=>'','stock'=>'','reorder'=>'']]; $recipeRows=[['ingredient_id'=>'','quantity'=>'']]; $selectedRecipeProduct=''; $productName=''; $productPrice=''; $selectedProductCategory=''; $newUserFullName=''; $newUserUsername=''; $newUserRole='waiter'; $recipeOcrText=''; $recipeOcrReview=[];
 $manualRecipeProductId=''; $manualRecipeRows=[['ingredient_id'=>'','quantity'=>'']]; $manualRecipeSubmitted=false;
 $setupSectionInput=$_SERVER['REQUEST_METHOD']==='POST'?($_POST['section']??'products'):($_GET['section']??'products');

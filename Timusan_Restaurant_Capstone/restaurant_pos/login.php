@@ -13,7 +13,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
       $_SESSION['csrf_token']=bin2hex(random_bytes(32));
       $_SESSION['user']=['id'=>(int)$u['id'],'name'=>$u['full_name'],'role'=>$u['role_name']];
       log_audit($pdo,'user_login','Signed in as '.$u['role_name'],(int)$u['id']);
-      header('Location: '.($u['role_name']==='waiter'?'orders.php':'dashboard.php')); exit;
+      $landing='dashboard.php';
+      if($u['role_name']==='waiter'){ $landing='orders.php'; }
+      elseif($u['role_name']==='head_chef'){ $landing='purchase_requests.php'; }
+      elseif($u['role_name']==='kitchen_staff'){ $landing='stock_requests.php'; }
+      header('Location: '.$landing); exit;
     } else {
       $error='Invalid username or password.';
     }

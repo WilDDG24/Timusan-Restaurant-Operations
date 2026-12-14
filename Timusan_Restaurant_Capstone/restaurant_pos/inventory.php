@@ -1,60 +1,129 @@
 <?php
-require_once __DIR__.'/includes/db.php'; require_once __DIR__.'/includes/auth.php'; require_roles(['admin','inventory']);
+require_once __DIR__.'/includes/db.php'; require_once __DIR__.'/includes/auth.php'; require_once __DIR__.'/includes/kitchen_ops.php'; require_roles(['admin','inventory','head_chef']);
+ensure_kitchen_ops_schema($pdo);
+$role=$_SESSION['user']['role'];
+$canRecordMovements=in_array($role,['admin','inventory'],true);
 $msg='';
 $msgType='info';
 if($_SERVER['REQUEST_METHOD']==='POST'){
   verify_csrf_or_fail();
-  $iid=filter_var($_POST['ingredient_id']??null,FILTER_VALIDATE_INT);
-  $qtyInput=$_POST['quantity']??'';
-  $type=is_scalar($_POST['movement_type']??null)?(string)$_POST['movement_type']:'';
-  $note=is_scalar($_POST['note']??null)?trim((string)$_POST['note']):'';
-  $qty=is_numeric($qtyInput)?(float)$qtyInput:0.0;
-  if($iid===false || $iid<1){
-    $msg='Choose a valid ingredient.'; $msgType='danger';
-  } elseif(!is_numeric($qtyInput) || $qty<=0 || $qty>99999999.999 || !in_array($type,['stock_in','adjustment_add','adjustment_subtract','waste'],true)){
-    $msg='Enter a positive quantity (up to 99,999,999.999) and valid movement type.'; $msgType='danger';
-  } elseif(preg_match('/\A.{0,150}\z/us',$note)!==1){
-    $msg='Reference / note must be 150 characters or fewer.'; $msgType='danger';
-  } else {
-    $isDeduction=in_array($type,['waste','adjustment_subtract'],true);
-    $change=$isDeduction?-abs($qty):abs($qty);
-    $dbMovementType=$type==='stock_in'?'stock_in':($type==='waste'?'waste':'adjustment');
-    $pdo->beginTransaction();
-    try{
-      $lock=$pdo->prepare("SELECT id,name,unit,current_stock FROM ingredients WHERE id=? AND active=1 FOR UPDATE");
-      $lock->execute([$iid]);
-      $ingredient=$lock->fetch();
-      if(!$ingredient){ throw new DomainException('The ingredient could not be found.'); }
-      if($isDeduction && ((float)$ingredient['current_stock']+$change)<-0.0005){
-        throw new DomainException('Cannot deduct '.$qty.' '.$ingredient['unit'].' from '.$ingredient['name'].'. Only '.(float)$ingredient['current_stock'].' '.$ingredient['unit'].' is recorded in stock.');
+  $action=is_scalar($_POST['action']??null)?(string)$_POST['action']:'movement';
+  if($action==='assign_location'){
+    $iid=filter_var($_POST['ingredient_id']??null,FILTER_VALIDATE_INT);
+    $locRaw=is_scalar($_POST['storage_location_id']??null)?trim((string)$_POST['storage_location_id']):'';
+    $locId=null;
+    $validLoc=true;
+    if($locRaw!==''){
+      $parsedLoc=filter_var($locRaw,FILTER_VALIDATE_INT);
+      if($parsedLoc===false || $parsedLoc<1){
+        $validLoc=false;
+      } else {
+        $chkLoc=$pdo->prepare("SELECT id,name FROM storage_locations WHERE id=? AND active=1");
+        $chkLoc->execute([$parsedLoc]);
+        $locRow=$chkLoc->fetch();
+        if(!$locRow){ $validLoc=false; }
+        else { $locId=(int)$parsedLoc; }
       }
-      $pdo->prepare("UPDATE ingredients SET current_stock=current_stock+? WHERE id=?")->execute([$change,$iid]);
-      $pdo->prepare("INSERT INTO inventory_movements(ingredient_id,movement_type,quantity_change,reference_text,recorded_by) VALUES(?,?,?,?,?)")->execute([$iid,$dbMovementType,$change,$note,$_SESSION['user']['id']]);
-      log_audit($pdo,'inventory_'.$type,$ingredient['name'].': '.($change>0?'+':'').$change.' '.$ingredient['unit'].($note!==''?' · '.$note:''));
-      $pdo->commit();
-      $msg='Inventory movement recorded.'; $msgType='success';
-    }catch(DomainException $e){
-      $pdo->rollBack(); $msg=$e->getMessage(); $msgType='danger';
-    }catch(Throwable $e){
-      $pdo->rollBack(); $msg='Could not record movement.'; $msgType='danger';
+    }
+    if($iid===false || $iid<1 || !$validLoc){
+      $msg='Choose a valid ingredient and storage container.'; $msgType='danger';
+    } else {
+      $ingChk=$pdo->prepare("SELECT id,name FROM ingredients WHERE id=? AND active=1");
+      $ingChk->execute([$iid]);
+      $ingRow=$ingChk->fetch();
+      if(!$ingRow){
+        $msg='The selected ingredient could not be found.'; $msgType='danger';
+      } else {
+        $pdo->prepare("UPDATE ingredients SET storage_location_id=? WHERE id=?")->execute([$locId,$iid]);
+        $locLabel=$locId!==null?($locRow['name']??'Container #'.$locId):'Unassigned';
+        log_audit($pdo,'ingredient_location_updated',$ingRow['name'].' -> '.$locLabel);
+        $msg=$ingRow['name'].' assigned to '.$locLabel.'.'; $msgType='success';
+      }
+    }
+  } elseif(!$canRecordMovements){
+    http_response_code(403);
+    $msg='Only Admin or Inventory staff can record stock movements.'; $msgType='danger';
+  } else {
+    $iid=filter_var($_POST['ingredient_id']??null,FILTER_VALIDATE_INT);
+    $qtyInput=$_POST['quantity']??'';
+    $type=is_scalar($_POST['movement_type']??null)?(string)$_POST['movement_type']:'';
+    $note=is_scalar($_POST['note']??null)?trim((string)$_POST['note']):'';
+    $qty=is_numeric($qtyInput)?(float)$qtyInput:0.0;
+    if($iid===false || $iid<1){
+      $msg='Choose a valid ingredient.'; $msgType='danger';
+    } elseif(!is_numeric($qtyInput) || $qty<=0 || $qty>99999999.999 || !in_array($type,['stock_in','adjustment_add','adjustment_subtract','waste'],true)){
+      $msg='Enter a positive quantity (up to 99,999,999.999) and valid movement type.'; $msgType='danger';
+    } elseif(preg_match('/\A.{0,150}\z/us',$note)!==1){
+      $msg='Reference / note must be 150 characters or fewer.'; $msgType='danger';
+    } else {
+      $isDeduction=in_array($type,['waste','adjustment_subtract'],true);
+      $change=$isDeduction?-abs($qty):abs($qty);
+      $dbMovementType=$type==='stock_in'?'stock_in':($type==='waste'?'waste':'adjustment');
+      $pdo->beginTransaction();
+      try{
+        $lock=$pdo->prepare("SELECT id,name,unit,current_stock FROM ingredients WHERE id=? AND active=1 FOR UPDATE");
+        $lock->execute([$iid]);
+        $ingredient=$lock->fetch();
+        if(!$ingredient){ throw new DomainException('The ingredient could not be found.'); }
+        if($isDeduction && ((float)$ingredient['current_stock']+$change)<-0.0005){
+          throw new DomainException('Cannot deduct '.$qty.' '.$ingredient['unit'].' from '.$ingredient['name'].'. Only '.(float)$ingredient['current_stock'].' '.$ingredient['unit'].' is recorded in stock.');
+        }
+        $pdo->prepare("UPDATE ingredients SET current_stock=current_stock+? WHERE id=?")->execute([$change,$iid]);
+        $pdo->prepare("INSERT INTO inventory_movements(ingredient_id,movement_type,quantity_change,reference_text,recorded_by) VALUES(?,?,?,?,?)")->execute([$iid,$dbMovementType,$change,$note,$_SESSION['user']['id']]);
+        log_audit($pdo,'inventory_'.$type,$ingredient['name'].': '.($change>0?'+':'').$change.' '.$ingredient['unit'].($note!==''?' · '.$note:''));
+        $pdo->commit();
+        $msg='Inventory movement recorded.'; $msgType='success';
+      }catch(DomainException $e){
+        $pdo->rollBack(); $msg=$e->getMessage(); $msgType='danger';
+      }catch(Throwable $e){
+        $pdo->rollBack(); $msg='Could not record movement.'; $msgType='danger';
+      }
     }
   }
 }
-$ingredients=$pdo->query("SELECT * FROM ingredients WHERE active=1 ORDER BY name")->fetchAll();
+$locations=$pdo->query("SELECT sl.*, COUNT(i.id) AS item_count FROM storage_locations sl LEFT JOIN ingredients i ON i.storage_location_id=sl.id AND i.active=1 WHERE sl.active=1 GROUP BY sl.id ORDER BY sl.sort_order, sl.id")->fetchAll();
+$locationFilterInput=is_scalar($_GET['location']??null)?(string)$_GET['location']:'all';
+$locationFilter='all';
+if($locationFilterInput==='unassigned'){
+  $locationFilter='unassigned';
+} elseif(filter_var($locationFilterInput,FILTER_VALIDATE_INT)!==false && (int)$locationFilterInput>0){
+  $locationFilter=(int)$locationFilterInput;
+}
+$allIngredients=$pdo->query("SELECT i.*, sl.name AS location_name, sl.station AS location_station FROM ingredients i LEFT JOIN storage_locations sl ON sl.id=i.storage_location_id WHERE i.active=1 ORDER BY i.name")->fetchAll();
+$unassignedCount=0;
+$filteredIngredients=[];
+$activeLocationTitle='All storage containers';
+foreach($allIngredients as $ing){
+  if(empty($ing['storage_location_id'])){ $unassignedCount++; }
+  if($locationFilter==='all'
+     || ($locationFilter==='unassigned' && empty($ing['storage_location_id']))
+     || (is_int($locationFilter) && (int)$ing['storage_location_id']===$locationFilter)){
+    $filteredIngredients[]=$ing;
+  }
+}
+if($locationFilter==='unassigned'){
+  $activeLocationTitle='Unassigned ingredients';
+} elseif(is_int($locationFilter)){
+  foreach($locations as $loc){
+    if((int)$loc['id']===$locationFilter){ $activeLocationTitle=$loc['name']; break; }
+  }
+}
 $movements=$pdo->query("SELECT m.*,i.name,i.unit FROM inventory_movements m JOIN ingredients i ON i.id=m.ingredient_id ORDER BY m.id DESC LIMIT 30")->fetchAll();
 require __DIR__.'/includes/header.php';
 ?>
-<div class="app-page-head"><div><span class="app-page-kicker">Stock control</span><h1>Inventory</h1><p>Record incoming stock, adjustments, and waste; keep an eye on reorder levels.</p></div><span class="badge rounded-pill text-bg-light border px-3 py-2"><?=count($ingredients)?> active ingredients</span></div>
+<div class="app-page-head"><div><span class="app-page-kicker">Stock control</span><h1>Inventory</h1><p>Track stock by storage container (freezers, dry racks, and chillers) and monitor reorder levels.</p></div><span class="badge rounded-pill text-bg-light border px-3 py-2"><?=count($allIngredients)?> active ingredients</span></div>
 <?php if($msg):?><div class="alert alert-<?=h($msgType)?>" role="status"><?=h($msg)?></div><?php endif;?>
+<?php if($canRecordMovements):?>
 <section class="card mb-4"><div class="card-body">
 <div class="app-section-head mt-0"><div><h2>Record stock movement</h2><p>Choose an ingredient and enter the quantity to record.</p></div></div>
-<form method="post" class="row g-3 align-items-end"><?=csrf_field()?>
-<div class="col-lg-4"><label class="form-label" for="movement-ingredient">Ingredient</label><select id="movement-ingredient" class="form-select" name="ingredient_id" required><?php foreach($ingredients as $i):?><option value="<?=$i['id']?>"><?=h($i['name'])?> (<?=h($i['current_stock'])?> <?=h($i['unit'])?>)</option><?php endforeach;?></select></div>
+<form method="post" class="row g-3 align-items-end"><?=csrf_field()?><input type="hidden" name="action" value="movement">
+<div class="col-lg-4"><label class="form-label" for="movement-ingredient">Ingredient</label><select id="movement-ingredient" class="form-select" name="ingredient_id" required><?php foreach($allIngredients as $i):?><option value="<?=$i['id']?>"><?=h($i['name'])?> (<?=h($i['current_stock'])?> <?=h($i['unit'])?>)</option><?php endforeach;?></select></div>
 <div class="col-sm-6 col-lg-2"><label class="form-label" for="movement-type">Movement type</label><select id="movement-type" class="form-select" name="movement_type"><option value="stock_in">Stock In (+)</option><option value="adjustment_add">Adjustment (+)</option><option value="adjustment_subtract">Adjustment (-)</option><option value="waste">Waste (-)</option></select></div>
 <div class="col-sm-6 col-lg-2"><label class="form-label" for="movement-quantity">Quantity</label><input id="movement-quantity" class="form-control" type="number" step=".001" min=".001" name="quantity" placeholder="0.000" required></div>
 <div class="col-lg-3"><label class="form-label" for="movement-note">Reference / note</label><input id="movement-note" class="form-control" name="note" maxlength="150" placeholder="Optional note"></div>
 <div class="col-lg-1"><button class="btn btn-primary w-100">Save</button></div>
 </form></div></section>
+<?php endif;?>
 <section class="card mb-4" aria-labelledby="unit-converter-title"><div class="card-body">
 <div class="app-section-head mt-0"><div><h2 id="unit-converter-title">Unit converter</h2><p>Quickly convert supplier quantities (e.g. ml to L, g to kg) before recording stock.</p></div></div>
 <div class="row g-3 align-items-end">
@@ -66,8 +135,47 @@ require __DIR__.'/includes/header.php';
   <div class="col-sm-4 col-lg-2"><button class="btn btn-outline-primary w-100" id="conv-apply" type="button">Use in quantity</button></div>
 </div>
 </div></section>
-<section class="mb-4"><div class="app-section-head"><div><h2>Current stock</h2><p>Stock quantities compared with each ingredient's reorder point.</p></div></div>
-<div class="table-responsive"><table class="table table-striped"><thead><tr><th>Ingredient</th><th>Stock</th><th>Reorder level</th><th>Status</th></tr></thead><tbody><?php foreach($ingredients as $i):?><tr><td class="fw-semibold"><?=h($i['name'])?></td><td><?php $stockValue=(float)$i['current_stock'];?><span class="<?=$stockValue<0?'text-danger fw-bold':''?>"><?=h($i['current_stock'])?> <?=h($i['unit'])?></span></td><td><?=h($i['reorder_level'])?> <?=h($i['unit'])?></td><td><?php if($stockValue<0):?><span class="badge rounded-pill text-bg-danger">Negative · Recount</span><?php elseif($stockValue<=(float)$i['reorder_level']):?><span class="badge rounded-pill text-bg-warning">Low stock</span><?php else:?><span class="badge rounded-pill text-bg-success">In stock</span><?php endif;?></td></tr><?php endforeach;?></tbody></table></div></section>
+<section class="mb-4" aria-labelledby="containers-heading">
+  <div class="app-section-head">
+    <div>
+      <h2 id="containers-heading">Storage containers</h2>
+      <p>Select a freezer, pantry rack, or chiller to inspect what ingredients are stored inside.</p>
+    </div>
+  </div>
+  <div class="row g-2">
+    <div class="col-6 col-md-4 col-lg-3 col-xl-2">
+      <a class="card text-decoration-none h-100 <?=$locationFilter==='all'?'border-primary':''?>" href="inventory.php?location=all">
+        <div class="card-body py-2 px-3">
+          <div class="small text-muted">Overview</div>
+          <div class="fw-semibold">All containers</div>
+          <div class="small mt-1"><span class="badge rounded-pill text-bg-primary"><?=count($allIngredients)?> items</span></div>
+        </div>
+      </a>
+    </div>
+    <?php foreach($locations as $loc):$isActiveLoc=is_int($locationFilter)&&$locationFilter===(int)$loc['id'];?>
+    <div class="col-6 col-md-4 col-lg-3 col-xl-2">
+      <a class="card text-decoration-none h-100 <?=$isActiveLoc?'border-primary':''?>" href="inventory.php?location=<?=$loc['id']?>">
+        <div class="card-body py-2 px-3">
+          <div class="small text-muted"><?=h($loc['station'])?> · <?=h($loc['container_type'])?></div>
+          <div class="fw-semibold"><?=h($loc['name'])?></div>
+          <div class="small mt-1"><span class="badge rounded-pill <?=$isActiveLoc?'text-bg-primary':'text-bg-secondary'?>"><?=(int)$loc['item_count']?> items</span></div>
+        </div>
+      </a>
+    </div>
+    <?php endforeach;?>
+    <div class="col-6 col-md-4 col-lg-3 col-xl-2">
+      <a class="card text-decoration-none h-100 <?=$locationFilter==='unassigned'?'border-primary':''?>" href="inventory.php?location=unassigned">
+        <div class="card-body py-2 px-3">
+          <div class="small text-muted">Needs assignment</div>
+          <div class="fw-semibold">Unassigned</div>
+          <div class="small mt-1"><span class="badge rounded-pill <?=$locationFilter==='unassigned'?'text-bg-primary':'text-bg-warning'?>"><?=$unassignedCount?> items</span></div>
+        </div>
+      </a>
+    </div>
+  </div>
+</section>
+<section class="mb-4"><div class="app-section-head"><div><h2>Current stock · <?=h($activeLocationTitle)?></h2><p>Stock quantities, reorder levels, and assigned storage containers.</p></div></div>
+<div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>Ingredient</th><th>Stock</th><th>Reorder level</th><th>Storage container</th><th>Status</th></tr></thead><tbody><?php if(!$filteredIngredients):?><tr><td colspan="5" class="text-center text-muted py-4">No ingredients are currently assigned to this container.</td></tr><?php endif;?><?php foreach($filteredIngredients as $i):?><tr><td class="fw-semibold"><?=h($i['name'])?></td><td><?php $stockValue=(float)$i['current_stock'];?><span class="<?=$stockValue<0?'text-danger fw-bold':''?>"><?=h($i['current_stock'])?> <?=h($i['unit'])?></span></td><td><?=h($i['reorder_level'])?> <?=h($i['unit'])?></td><td><form method="post" action="inventory.php?location=<?=h((string)$locationFilter)?>" class="d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="action" value="assign_location"><input type="hidden" name="ingredient_id" value="<?=$i['id']?>"><select class="form-select form-select-sm" name="storage_location_id" aria-label="Storage container for <?=h($i['name'])?>"><option value="">Unassigned</option><?php foreach($locations as $loc):?><option value="<?=$loc['id']?>" <?=(int)($i['storage_location_id']??0)===(int)$loc['id']?'selected':''?>><?=h($loc['name'])?></option><?php endforeach;?></select><button class="btn btn-sm btn-outline-secondary" type="submit">Save</button></form></td><td><?php if($stockValue<0):?><span class="badge rounded-pill text-bg-danger">Negative · Recount</span><?php elseif($stockValue<=(float)$i['reorder_level']):?><span class="badge rounded-pill text-bg-warning">Low stock</span><?php else:?><span class="badge rounded-pill text-bg-success">In stock</span><?php endif;?></td></tr><?php endforeach;?></tbody></table></div></section>
 <section><div class="app-section-head"><div><h2>Recent movements</h2><p>The latest 30 recorded inventory changes.</p></div></div>
 <div class="table-responsive"><table class="table table-striped"><thead><tr><th>Date</th><th>Ingredient</th><th>Type</th><th>Change</th><th>Reference</th></tr></thead><tbody><?php foreach($movements as $m):?><tr><td class="text-nowrap"><?=h($m['created_at'])?></td><td class="fw-semibold"><?=h($m['name'])?></td><td><?=h($m['movement_type'])?></td><td><?=h($m['quantity_change'])?> <?=h($m['unit'])?></td><td><?=h($m['reference_text'])?></td></tr><?php endforeach;?></tbody></table></div></section>
 <script>

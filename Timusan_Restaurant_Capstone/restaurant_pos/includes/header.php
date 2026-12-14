@@ -20,7 +20,9 @@
       <?php if($role==='cashier'):?>
       <a class="nav-link <?=$currentPage==='cashier.php'?'active':''?>" href="cashier.php?view=pending#pending-orders" <?=$currentPage==='cashier.php'?'aria-current="page"':''?>>Cashier</a>
       <?php endif;?>
-      <?php if(in_array($role,['admin','inventory'],true)):?><a class="nav-link <?=$currentPage==='inventory.php'?'active':''?>" href="inventory.php" <?=$currentPage==='inventory.php'?'aria-current="page"':''?>>Inventory</a><?php endif;?>
+      <?php if(in_array($role,['admin','inventory','head_chef'],true)):?><a class="nav-link <?=$currentPage==='inventory.php'?'active':''?>" href="inventory.php" <?=$currentPage==='inventory.php'?'aria-current="page"':''?>>Inventory</a><?php endif;?>
+      <?php if(in_array($role,['admin','head_chef'],true)):?><a class="nav-link <?=$currentPage==='purchase_requests.php'?'active':''?>" href="purchase_requests.php" <?=$currentPage==='purchase_requests.php'?'aria-current="page"':''?>>Purchase Requests</a><?php endif;?>
+      <?php if(in_array($role,['admin','head_chef','kitchen_staff'],true)):?><a class="nav-link <?=$currentPage==='stock_requests.php'?'active':''?>" href="stock_requests.php" <?=$currentPage==='stock_requests.php'?'aria-current="page"':''?>>Stock Requests</a><?php endif;?>
       <?php if(in_array($role,['admin','inventory'],true)):?><a class="nav-link <?=$currentPage==='predictions.php'?'active':''?>" href="predictions.php" <?=$currentPage==='predictions.php'?'aria-current="page"':''?>>Predictions</a><?php endif;?>
       <?php if($role==='admin'):?><a class="nav-link <?=$currentPage==='setup.php'?'active':''?>" href="setup.php?section=products" <?=$currentPage==='setup.php'?'aria-current="page"':''?>>System Setup</a><?php endif;?>
     </nav>
