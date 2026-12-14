@@ -256,18 +256,20 @@ require __DIR__.'/includes/header.php';
   </div>
 </section>
 
-<section>
+<section id="submitted-purchase-requests">
   <div class="app-section-head">
     <div>
       <h2>Submitted Purchase Requests</h2>
       <p>Track approvals, print Purchase Order slips, and mark deliveries received to add stock.</p>
     </div>
-    <div class="btn-group btn-group-sm kitchen-filter-bar" role="group" aria-label="Filter by status">
-      <?php foreach(['all'=>'All','pending'=>'Pending','approved'=>'Approved','received'=>'Received','rejected'=>'Rejected'] as $key=>$label):?>
-        <a class="btn <?=$statusFilter===$key?'btn-primary':'btn-outline-secondary'?>" href="purchase_requests.php?status=<?=$key?>"><?=$label?></a>
-      <?php endforeach;?>
-    </div>
   </div>
+  <nav class="dashboard-tabset mb-3" aria-label="Filter purchase requests by status">
+    <ul class="nav nav-tabs app-dashboard-tabs">
+      <?php foreach(['all'=>'All','pending'=>'Pending','approved'=>'Approved','received'=>'Received','rejected'=>'Rejected'] as $key=>$label):?>
+        <li class="nav-item"><a class="nav-link <?=$statusFilter===$key?'active':''?>" href="purchase_requests.php?status=<?=$key?>#submitted-purchase-requests" <?=$statusFilter===$key?'aria-current="page"':''?>><?=$label?></a></li>
+      <?php endforeach;?>
+    </ul>
+  </nav>
 
   <?php if(!$requests):?>
     <div class="card"><div class="card-body text-center text-muted py-4">No purchase requests match this filter yet.</div></div>
