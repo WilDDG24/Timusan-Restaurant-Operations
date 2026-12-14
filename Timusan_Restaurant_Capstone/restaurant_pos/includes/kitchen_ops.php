@@ -205,3 +205,20 @@ function ingredient_expiry_state(?string $dateStr, int $soonDays = 3): array
   }
   return ['state' => 'ok', 'days' => $diff, 'badge_label' => ''];
 }
+
+function parse_optional_ymd_date($raw): array
+{
+  if (!is_scalar($raw)) {
+    return ['valid' => false, 'value' => null];
+  }
+  $expRaw = trim((string)$raw);
+  if ($expRaw === '') {
+    return ['valid' => true, 'value' => null];
+  }
+  $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $expRaw);
+  $errs = DateTimeImmutable::getLastErrors();
+  if (!$dt || ($errs && ($errs['warning_count'] > 0 || $errs['error_count'] > 0)) || $dt->format('Y-m-d') !== $expRaw) {
+    return ['valid' => false, 'value' => null];
+  }
+  return ['valid' => true, 'value' => $expRaw];
+}

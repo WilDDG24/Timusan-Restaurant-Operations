@@ -3,6 +3,7 @@ require_once __DIR__.'/includes/db.php'; require_once __DIR__.'/includes/auth.ph
 require_once __DIR__.'/includes/recipe_ocr.php';
 require_once __DIR__.'/includes/kitchen_ops.php';
 ensure_kitchen_ops_schema($pdo);
+$teamRoleOptions=['waiter'=>'waiter','cashier'=>'cashier','inventory'=>'inventory','head_chef'=>'head_chef (Head Chef)','kitchen_staff'=>'kitchen_staff (Kitchen Staff)','admin'=>'admin'];
 $msg=''; $msgType='success'; $ingredientRows=[['name'=>'','unit'=>'','stock'=>'','reorder'=>'']]; $recipeRows=[['ingredient_id'=>'','quantity'=>'']]; $selectedRecipeProduct=''; $productName=''; $productPrice=''; $selectedProductCategory=''; $newUserFullName=''; $newUserUsername=''; $newUserRole='waiter'; $recipeOcrText=''; $recipeOcrReview=[];
 $manualRecipeProductId=''; $manualRecipeRows=[['ingredient_id'=>'','quantity'=>'']]; $manualRecipeSubmitted=false;
 $setupSectionInput=$_SERVER['REQUEST_METHOD']==='POST'?($_POST['section']??'products'):($_GET['section']??'products');
@@ -435,7 +436,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && empty($_POST) && (int)($_SERVER['CONTE
     $newUserRole=is_scalar($_POST['role']??null)?(string)$_POST['role']:'';
     $userError='';
     if(preg_match('/\A.{1,100}\z/us',$newUserFullName)!==1 || preg_match('/\A.{1,50}\z/us',$newUserUsername)!==1 ||
-       strlen($newUserPassword)<8 || !in_array($newUserRole,['waiter','cashier','inventory','head_chef','kitchen_staff','admin'],true)){
+       strlen($newUserPassword)<8 || !isset($teamRoleOptions[$newUserRole])){
       $userError='Enter a valid name, username, password of at least 8 characters, and role.';
     } else {
       $role=$pdo->prepare("SELECT id FROM roles WHERE role_name=?");
@@ -471,7 +472,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && empty($_POST) && (int)($_SERVER['CONTE
     $newRole=is_scalar($_POST['role']??null)?(string)$_POST['role']:'';
     $isActive=isset($_POST['is_active'])?1:0;
     $newPassword=is_string($_POST['new_password']??null)?$_POST['new_password']:'';
-    if($targetId===false || $targetId<1 || !in_array($newRole,['waiter','cashier','inventory','head_chef','kitchen_staff','admin'],true)){
+    if($targetId===false || $targetId<1 || !isset($teamRoleOptions[$newRole])){
       $msg='Select a valid user and role.'; $msgType='danger';
     } elseif($newPassword!=='' && strlen($newPassword)<8){
       $msg='Optional new password must be at least 8 characters.'; $msgType='danger';
@@ -778,7 +779,7 @@ require __DIR__.'/includes/header.php';
             <label class="form-label" for="user-full-name">Full name</label><input id="user-full-name" class="form-control mb-3" name="full_name" maxlength="100" value="<?=h($newUserFullName)?>" placeholder="Staff member name" required>
             <label class="form-label" for="user-username">Username</label><input id="user-username" class="form-control mb-3" name="username" maxlength="50" value="<?=h($newUserUsername)?>" placeholder="Choose a username" required>
             <label class="form-label" for="user-password">Password</label><input id="user-password" class="form-control mb-3" name="password" type="password" minlength="8" placeholder="At least 8 characters" required>
-            <label class="form-label" for="user-role">System role</label><select id="user-role" class="form-select mb-3" name="role"><option value="waiter" <?=$newUserRole==='waiter'?'selected':''?>>waiter</option><option value="cashier" <?=$newUserRole==='cashier'?'selected':''?>>cashier</option><option value="inventory" <?=$newUserRole==='inventory'?'selected':''?>>inventory</option><option value="head_chef" <?=$newUserRole==='head_chef'?'selected':''?>>head_chef (Head Chef)</option><option value="kitchen_staff" <?=$newUserRole==='kitchen_staff'?'selected':''?>>kitchen_staff (Kitchen Staff)</option><option value="admin" <?=$newUserRole==='admin'?'selected':''?>>admin</option></select>
+            <label class="form-label" for="user-role">System role</label><select id="user-role" class="form-select mb-3" name="role"><?php foreach($teamRoleOptions as $roleValue=>$roleLabel):?><option value="<?=h($roleValue)?>" <?=$newUserRole===$roleValue?'selected':''?>><?=h($roleLabel)?></option><?php endforeach;?></select>
             <button class="btn btn-primary">Create User</button>
           </form>
           <div class="mt-4">
@@ -789,7 +790,7 @@ require __DIR__.'/includes/header.php';
               <tr>
                 <td><?=h($teamUser['full_name'])?><?php if($isSelf):?> <span class="badge text-bg-light border">You</span><?php endif;?></td>
                 <td><?=h($teamUser['username'])?><form id="<?=$fid?>" method="post"><?=csrf_field()?><input type="hidden" name="type" value="user_update"><input type="hidden" name="section" value="team"><input type="hidden" name="user_id" value="<?=$teamUser['id']?>"></form></td>
-                <td><select class="form-select form-select-sm" name="role" form="<?=$fid?>" aria-label="Role for <?=h($teamUser['username'])?>"><option value="waiter" <?=$teamUser['role_name']==='waiter'?'selected':''?>>waiter</option><option value="cashier" <?=$teamUser['role_name']==='cashier'?'selected':''?>>cashier</option><option value="inventory" <?=$teamUser['role_name']==='inventory'?'selected':''?>>inventory</option><option value="head_chef" <?=$teamUser['role_name']==='head_chef'?'selected':''?>>head_chef</option><option value="kitchen_staff" <?=$teamUser['role_name']==='kitchen_staff'?'selected':''?>>kitchen_staff</option><option value="admin" <?=$teamUser['role_name']==='admin'?'selected':''?>>admin</option></select></td>
+                <td><select class="form-select form-select-sm" name="role" form="<?=$fid?>" aria-label="Role for <?=h($teamUser['username'])?>"><?php foreach(array_keys($teamRoleOptions) as $roleValue):?><option value="<?=h($roleValue)?>" <?=$teamUser['role_name']===$roleValue?'selected':''?>><?=h($roleValue)?></option><?php endforeach;?></select></td>
                 <td><div class="form-check m-0"><input class="form-check-input" type="checkbox" name="is_active" value="1" form="<?=$fid?>" <?=$teamUser['is_active']?'checked':''?> aria-label="Active for <?=h($teamUser['username'])?>"></div></td>
                 <td><input class="form-control form-control-sm" type="password" name="new_password" form="<?=$fid?>" minlength="8" placeholder="Optional (8+ chars)" aria-label="New password for <?=h($teamUser['username'])?>"></td>
                 <td class="text-end"><button class="btn btn-sm btn-outline-primary" type="submit" form="<?=$fid?>">Save</button></td>

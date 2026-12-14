@@ -42,18 +42,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     }
   } elseif($action==='update_expiration'){
     $iid=filter_var($_POST['ingredient_id']??null,FILTER_VALIDATE_INT);
-    $expRaw=is_scalar($_POST['expiration_date']??null)?trim((string)$_POST['expiration_date']):'';
-    $validDate=true;
-    $expValue=null;
-    if($expRaw!==''){
-      $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$expRaw);
-      $errs=DateTimeImmutable::getLastErrors();
-      if(!$dt || ($errs && ($errs['warning_count']>0 || $errs['error_count']>0)) || $dt->format('Y-m-d')!==$expRaw){
-        $validDate=false;
-      } else {
-        $expValue=$expRaw;
-      }
-    }
+    $parsedDate=parse_optional_ymd_date($_POST['expiration_date']??'');
+    $validDate=$parsedDate['valid'];
+    $expValue=$parsedDate['value'];
     if($iid===false || $iid<1 || !$validDate){
       $msg='Enter a valid expiration date (YYYY-MM-DD) or leave blank to clear.'; $msgType='danger';
     } else {
@@ -77,18 +68,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $qtyInput=$_POST['quantity']??'';
     $type=is_scalar($_POST['movement_type']??null)?(string)$_POST['movement_type']:'';
     $note=is_scalar($_POST['note']??null)?trim((string)$_POST['note']):'';
-    $expRaw=is_scalar($_POST['expiration_date']??null)?trim((string)$_POST['expiration_date']):'';
-    $expValue=null;
-    $validExpDate=true;
-    if($expRaw!==''){
-      $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$expRaw);
-      $errs=DateTimeImmutable::getLastErrors();
-      if(!$dt || ($errs && ($errs['warning_count']>0 || $errs['error_count']>0)) || $dt->format('Y-m-d')!==$expRaw){
-        $validExpDate=false;
-      } else {
-        $expValue=$expRaw;
-      }
-    }
+    $parsedExp=parse_optional_ymd_date($_POST['expiration_date']??'');
+    $expValue=$parsedExp['value'];
+    $validExpDate=$parsedExp['valid'];
     $qty=is_numeric($qtyInput)?(float)$qtyInput:0.0;
     if($iid===false || $iid<1){
       $msg='Choose a valid ingredient.'; $msgType='danger';
