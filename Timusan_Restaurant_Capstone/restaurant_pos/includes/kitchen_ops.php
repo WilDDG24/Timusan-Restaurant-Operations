@@ -53,6 +53,11 @@ function ensure_kitchen_ops_schema(PDO $pdo): void
     $pdo->exec('ALTER TABLE ingredients ADD COLUMN storage_location_id INT NULL');
   }
 
+  $expChk = $pdo->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ingredients' AND COLUMN_NAME = 'expiration_date'")->fetchColumn();
+  if ((int)$expChk === 0) {
+    $pdo->exec('ALTER TABLE ingredients ADD COLUMN expiration_date DATE NULL');
+  }
+
   $pdo->exec("
     CREATE TABLE IF NOT EXISTS purchase_requests (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -175,4 +180,28 @@ function kitchen_status_badge_class(string $status): string
     default:
       return 'text-bg-warning';
   }
+}
+
+function ingredient_expiry_state(?string $dateStr, int $soonDays = 3): array
+{
+  $clean = trim((string)$dateStr);
+  if ($clean === '') {
+    return ['state' => 'none', 'days' => null, 'badge_label' => ''];
+  }
+  $exp = DateTimeImmutable::createFromFormat('!Y-m-d', $clean);
+  if (!$exp) {
+    return ['state' => 'none', 'days' => null, 'badge_label' => ''];
+  }
+  $today = new DateTimeImmutable('today');
+  $diff = (int)$today->diff($exp)->format('%r%a');
+  if ($diff < 0) {
+    return ['state' => 'expired', 'days' => $diff, 'badge_label' => 'Expired'];
+  }
+  if ($diff === 0) {
+    return ['state' => 'soon', 'days' => 0, 'badge_label' => 'Expires today'];
+  }
+  if ($diff <= $soonDays) {
+    return ['state' => 'soon', 'days' => $diff, 'badge_label' => 'Expiring in ' . $diff . 'd'];
+  }
+  return ['state' => 'ok', 'days' => $diff, 'badge_label' => ''];
 }

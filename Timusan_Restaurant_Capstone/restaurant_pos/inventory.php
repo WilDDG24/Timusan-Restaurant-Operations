@@ -40,6 +40,35 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         $msg=$ingRow['name'].' assigned to '.$locLabel.'.'; $msgType='success';
       }
     }
+  } elseif($action==='update_expiration'){
+    $iid=filter_var($_POST['ingredient_id']??null,FILTER_VALIDATE_INT);
+    $expRaw=is_scalar($_POST['expiration_date']??null)?trim((string)$_POST['expiration_date']):'';
+    $validDate=true;
+    $expValue=null;
+    if($expRaw!==''){
+      $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$expRaw);
+      $errs=DateTimeImmutable::getLastErrors();
+      if(!$dt || ($errs && ($errs['warning_count']>0 || $errs['error_count']>0)) || $dt->format('Y-m-d')!==$expRaw){
+        $validDate=false;
+      } else {
+        $expValue=$expRaw;
+      }
+    }
+    if($iid===false || $iid<1 || !$validDate){
+      $msg='Enter a valid expiration date (YYYY-MM-DD) or leave blank to clear.'; $msgType='danger';
+    } else {
+      $ingChk=$pdo->prepare("SELECT id,name FROM ingredients WHERE id=? AND active=1");
+      $ingChk->execute([$iid]);
+      $ingRow=$ingChk->fetch();
+      if(!$ingRow){
+        $msg='The selected ingredient could not be found.'; $msgType='danger';
+      } else {
+        $pdo->prepare("UPDATE ingredients SET expiration_date=? WHERE id=?")->execute([$expValue,$iid]);
+        log_audit($pdo,'ingredient_expiration_updated',$ingRow['name'].' -> '.($expValue??'Cleared'));
+        $msg=$expValue!==null?($ingRow['name'].' expiration date set to '.$expValue.'.'):($ingRow['name'].' expiration date cleared.');
+        $msgType='success';
+      }
+    }
   } elseif(!$canRecordMovements){
     http_response_code(403);
     $msg='Only Admin or Inventory staff can record stock movements.'; $msgType='danger';
@@ -48,9 +77,23 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $qtyInput=$_POST['quantity']??'';
     $type=is_scalar($_POST['movement_type']??null)?(string)$_POST['movement_type']:'';
     $note=is_scalar($_POST['note']??null)?trim((string)$_POST['note']):'';
+    $expRaw=is_scalar($_POST['expiration_date']??null)?trim((string)$_POST['expiration_date']):'';
+    $expValue=null;
+    $validExpDate=true;
+    if($expRaw!==''){
+      $dt=DateTimeImmutable::createFromFormat('!Y-m-d',$expRaw);
+      $errs=DateTimeImmutable::getLastErrors();
+      if(!$dt || ($errs && ($errs['warning_count']>0 || $errs['error_count']>0)) || $dt->format('Y-m-d')!==$expRaw){
+        $validExpDate=false;
+      } else {
+        $expValue=$expRaw;
+      }
+    }
     $qty=is_numeric($qtyInput)?(float)$qtyInput:0.0;
     if($iid===false || $iid<1){
       $msg='Choose a valid ingredient.'; $msgType='danger';
+    } elseif(!$validExpDate){
+      $msg='Enter a valid expiration date (YYYY-MM-DD) or leave it blank.'; $msgType='danger';
     } elseif(!is_numeric($qtyInput) || $qty<=0 || $qty>99999999.999 || !in_array($type,['stock_in','adjustment_add','adjustment_subtract','waste'],true)){
       $msg='Enter a positive quantity (up to 99,999,999.999) and valid movement type.'; $msgType='danger';
     } elseif(preg_match('/\A.{0,150}\z/us',$note)!==1){
@@ -68,9 +111,13 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         if($isDeduction && ((float)$ingredient['current_stock']+$change)<-0.0005){
           throw new DomainException('Cannot deduct '.$qty.' '.$ingredient['unit'].' from '.$ingredient['name'].'. Only '.(float)$ingredient['current_stock'].' '.$ingredient['unit'].' is recorded in stock.');
         }
-        $pdo->prepare("UPDATE ingredients SET current_stock=current_stock+? WHERE id=?")->execute([$change,$iid]);
+        if($type==='stock_in' && $expValue!==null){
+          $pdo->prepare("UPDATE ingredients SET current_stock=current_stock+?, expiration_date=? WHERE id=?")->execute([$change,$expValue,$iid]);
+        } else {
+          $pdo->prepare("UPDATE ingredients SET current_stock=current_stock+? WHERE id=?")->execute([$change,$iid]);
+        }
         $pdo->prepare("INSERT INTO inventory_movements(ingredient_id,movement_type,quantity_change,reference_text,recorded_by) VALUES(?,?,?,?,?)")->execute([$iid,$dbMovementType,$change,$note,$_SESSION['user']['id']]);
-        log_audit($pdo,'inventory_'.$type,$ingredient['name'].': '.($change>0?'+':'').$change.' '.$ingredient['unit'].($note!==''?' · '.$note:''));
+        log_audit($pdo,'inventory_'.$type,$ingredient['name'].': '.($change>0?'+':'').$change.' '.$ingredient['unit'].($expValue!==null && $type==='stock_in'?' · Exp: '.$expValue:'').($note!==''?' · '.$note:''));
         $pdo->commit();
         $msg='Inventory movement recorded.'; $msgType='success';
       }catch(DomainException $e){
@@ -86,23 +133,33 @@ $locationFilterInput=is_scalar($_GET['location']??null)?(string)$_GET['location'
 $locationFilter='all';
 if($locationFilterInput==='unassigned'){
   $locationFilter='unassigned';
+} elseif($locationFilterInput==='expiring'){
+  $locationFilter='expiring';
 } elseif(filter_var($locationFilterInput,FILTER_VALIDATE_INT)!==false && (int)$locationFilterInput>0){
   $locationFilter=(int)$locationFilterInput;
 }
 $allIngredients=$pdo->query("SELECT i.*, sl.name AS location_name, sl.station AS location_station FROM ingredients i LEFT JOIN storage_locations sl ON sl.id=i.storage_location_id WHERE i.active=1 ORDER BY i.name")->fetchAll();
 $unassignedCount=0;
+$expiringCount=0;
 $filteredIngredients=[];
 $activeLocationTitle='All storage containers';
-foreach($allIngredients as $ing){
+foreach($allIngredients as &$ing){
+  $ing['_expiry']=ingredient_expiry_state($ing['expiration_date']??null,3);
   if(empty($ing['storage_location_id'])){ $unassignedCount++; }
+  $isExpiringOrExpired=in_array($ing['_expiry']['state'],['expired','soon'],true);
+  if($isExpiringOrExpired){ $expiringCount++; }
   if($locationFilter==='all'
      || ($locationFilter==='unassigned' && empty($ing['storage_location_id']))
+     || ($locationFilter==='expiring' && $isExpiringOrExpired)
      || (is_int($locationFilter) && (int)$ing['storage_location_id']===$locationFilter)){
     $filteredIngredients[]=$ing;
   }
 }
+unset($ing);
 if($locationFilter==='unassigned'){
   $activeLocationTitle='Unassigned ingredients';
+} elseif($locationFilter==='expiring'){
+  $activeLocationTitle='Expiring soon or expired (within 3 days)';
 } elseif(is_int($locationFilter)){
   foreach($locations as $loc){
     if((int)$loc['id']===$locationFilter){ $activeLocationTitle=$loc['name']; break; }
@@ -117,10 +174,11 @@ require __DIR__.'/includes/header.php';
 <section class="card mb-4"><div class="card-body">
 <div class="app-section-head mt-0"><div><h2>Record stock movement</h2><p>Choose an ingredient and enter the quantity to record.</p></div></div>
 <form method="post" class="row g-3 align-items-end"><?=csrf_field()?><input type="hidden" name="action" value="movement">
-<div class="col-lg-4"><label class="form-label" for="movement-ingredient">Ingredient</label><select id="movement-ingredient" class="form-select" name="ingredient_id" required><?php foreach($allIngredients as $i):?><option value="<?=$i['id']?>"><?=h($i['name'])?> (<?=h($i['current_stock'])?> <?=h($i['unit'])?>)</option><?php endforeach;?></select></div>
+<div class="col-lg-3"><label class="form-label" for="movement-ingredient">Ingredient</label><select id="movement-ingredient" class="form-select" name="ingredient_id" required><?php foreach($allIngredients as $i):?><option value="<?=$i['id']?>"><?=h($i['name'])?> (<?=h($i['current_stock'])?> <?=h($i['unit'])?>)</option><?php endforeach;?></select></div>
 <div class="col-sm-6 col-lg-2"><label class="form-label" for="movement-type">Movement type</label><select id="movement-type" class="form-select" name="movement_type"><option value="stock_in">Stock In (+)</option><option value="adjustment_add">Adjustment (+)</option><option value="adjustment_subtract">Adjustment (-)</option><option value="waste">Waste (-)</option></select></div>
 <div class="col-sm-6 col-lg-2"><label class="form-label" for="movement-quantity">Quantity</label><input id="movement-quantity" class="form-control" type="number" step=".001" min=".001" name="quantity" placeholder="0.000" required></div>
-<div class="col-lg-3"><label class="form-label" for="movement-note">Reference / note</label><input id="movement-note" class="form-control" name="note" maxlength="150" placeholder="Optional note"></div>
+<div class="col-sm-6 col-lg-2"><label class="form-label" for="movement-expiration">Expiration (optional)</label><input id="movement-expiration" class="form-control" type="date" name="expiration_date"></div>
+<div class="col-sm-6 col-lg-2"><label class="form-label" for="movement-note">Reference / note</label><input id="movement-note" class="form-control" name="note" maxlength="150" placeholder="Optional note"></div>
 <div class="col-lg-1"><button class="btn btn-primary w-100">Save</button></div>
 </form></div></section>
 <?php endif;?>
@@ -172,10 +230,19 @@ require __DIR__.'/includes/header.php';
         </div>
       </a>
     </div>
+    <div class="col-6 col-md-4 col-lg-3 col-xl-2">
+      <a class="card storage-container-card text-decoration-none h-100 <?=$locationFilter==='expiring'?'border-primary':''?>" href="inventory.php?location=expiring">
+        <div class="card-body py-2 px-3">
+          <div class="small text-muted">FEFO alert</div>
+          <div class="fw-semibold">Expiring / Expired</div>
+          <div class="small mt-1"><span class="badge rounded-pill <?=$expiringCount>0?'text-bg-danger':'text-bg-success'?>"><?=$expiringCount?> items</span></div>
+        </div>
+      </a>
+    </div>
   </div>
 </section>
-<section class="mb-4"><div class="app-section-head"><div><h2>Current stock · <?=h($activeLocationTitle)?></h2><p>Stock quantities, reorder levels, and assigned storage containers.</p></div></div>
-<div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>Ingredient</th><th>Stock</th><th>Reorder level</th><th>Storage container</th><th>Status</th></tr></thead><tbody><?php if(!$filteredIngredients):?><tr><td colspan="5" class="text-center text-muted py-4">No ingredients are currently assigned to this container.</td></tr><?php endif;?><?php foreach($filteredIngredients as $i):?><tr><td class="fw-semibold"><?=h($i['name'])?></td><td><?php $stockValue=(float)$i['current_stock'];?><span class="<?=$stockValue<0?'text-danger fw-bold':''?>"><?=h($i['current_stock'])?> <?=h($i['unit'])?></span></td><td><?=h($i['reorder_level'])?> <?=h($i['unit'])?></td><td><form method="post" action="inventory.php?location=<?=h((string)$locationFilter)?>" class="container-assign-form d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="action" value="assign_location"><input type="hidden" name="ingredient_id" value="<?=$i['id']?>"><select class="form-select form-select-sm" name="storage_location_id" aria-label="Storage container for <?=h($i['name'])?>"><option value="">Unassigned</option><?php foreach($locations as $loc):?><option value="<?=$loc['id']?>" <?=(int)($i['storage_location_id']??0)===(int)$loc['id']?'selected':''?>><?=h($loc['name'])?></option><?php endforeach;?></select><button class="btn btn-sm btn-outline-secondary" type="submit">Save</button></form></td><td><?php if($stockValue<0):?><span class="badge rounded-pill text-bg-danger">Negative · Recount</span><?php elseif($stockValue<=(float)$i['reorder_level']):?><span class="badge rounded-pill text-bg-warning">Low stock</span><?php else:?><span class="badge rounded-pill text-bg-success">In stock</span><?php endif;?></td></tr><?php endforeach;?></tbody></table></div></section>
+<section class="mb-4"><div class="app-section-head"><div><h2>Current stock · <?=h($activeLocationTitle)?></h2><p>Stock quantities, reorder levels, expiration dates, and assigned storage containers.</p></div></div>
+<div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>Ingredient</th><th>Stock</th><th>Reorder level</th><th>Storage container</th><th>Expiration date</th><th>Status</th></tr></thead><tbody><?php if(!$filteredIngredients):?><tr><td colspan="6" class="text-center text-muted py-4">No ingredients match this container or filter.</td></tr><?php endif;?><?php foreach($filteredIngredients as $i):$expiry=$i['_expiry']??ingredient_expiry_state($i['expiration_date']??null,3);?><tr><td class="fw-semibold"><?=h($i['name'])?></td><td><?php $stockValue=(float)$i['current_stock'];?><span class="<?=$stockValue<0?'text-danger fw-bold':''?>"><?=h($i['current_stock'])?> <?=h($i['unit'])?></span></td><td><?=h($i['reorder_level'])?> <?=h($i['unit'])?></td><td><form method="post" action="inventory.php?location=<?=h((string)$locationFilter)?>" class="container-assign-form d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="action" value="assign_location"><input type="hidden" name="ingredient_id" value="<?=$i['id']?>"><select class="form-select form-select-sm" name="storage_location_id" aria-label="Storage container for <?=h($i['name'])?>"><option value="">Unassigned</option><?php foreach($locations as $loc):?><option value="<?=$loc['id']?>" <?=(int)($i['storage_location_id']??0)===(int)$loc['id']?'selected':''?>><?=h($loc['name'])?></option><?php endforeach;?></select><button class="btn btn-sm btn-outline-secondary" type="submit">Save</button></form></td><td><form method="post" action="inventory.php?location=<?=h((string)$locationFilter)?>" class="container-assign-form d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="action" value="update_expiration"><input type="hidden" name="ingredient_id" value="<?=$i['id']?>"><input class="form-control form-control-sm" type="date" name="expiration_date" value="<?=h((string)($i['expiration_date']??''))?>" aria-label="Expiration date for <?=h($i['name'])?>"><button class="btn btn-sm btn-outline-secondary" type="submit">Save</button></form></td><td><?php if($stockValue<0):?><span class="badge rounded-pill text-bg-danger">Negative · Recount</span><?php elseif($stockValue<=(float)$i['reorder_level']):?><span class="badge rounded-pill text-bg-warning">Low stock</span><?php else:?><span class="badge rounded-pill text-bg-success">In stock</span><?php endif;?><?php if($expiry['state']==='expired'):?> <span class="badge rounded-pill text-bg-danger"><?=h($expiry['badge_label'])?></span><?php elseif($expiry['state']==='soon'):?> <span class="badge rounded-pill text-bg-warning"><?=h($expiry['badge_label'])?></span><?php endif;?></td></tr><?php endforeach;?></tbody></table></div></section>
 <section><div class="app-section-head"><div><h2>Recent movements</h2><p>The latest 30 recorded inventory changes.</p></div></div>
 <div class="table-responsive"><table class="table table-striped"><thead><tr><th>Date</th><th>Ingredient</th><th>Type</th><th>Change</th><th>Reference</th></tr></thead><tbody><?php foreach($movements as $m):?><tr><td class="text-nowrap"><?=h($m['created_at'])?></td><td class="fw-semibold"><?=h($m['name'])?></td><td><?=h($m['movement_type'])?></td><td><?=h($m['quantity_change'])?> <?=h($m['unit'])?></td><td><?=h($m['reference_text'])?></td></tr><?php endforeach;?></tbody></table></div></section>
 <script>
