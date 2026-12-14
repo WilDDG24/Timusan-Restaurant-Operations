@@ -190,7 +190,7 @@ require __DIR__.'/includes/header.php';
           </div>
         </div>
         <div class="table-responsive mb-3">
-          <table class="table table-sm align-middle mb-0" id="sr-items-table">
+          <table class="table table-sm align-middle mb-0 kitchen-items-table" id="sr-items-table">
             <thead>
               <tr>
                 <th>Ingredient (Current stock · Unit · Stored in)</th>
@@ -214,7 +214,7 @@ require __DIR__.'/includes/header.php';
             </tbody>
           </table>
         </div>
-        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
+        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center kitchen-form-footer">
           <button type="button" class="btn btn-outline-secondary" id="sr-add-row">+ Add another ingredient</button>
           <button type="submit" class="btn btn-primary">Send Stock Request to Manager</button>
         </div>
@@ -229,7 +229,7 @@ require __DIR__.'/includes/header.php';
       <h2><?=$role==='kitchen_staff'?'My Stock Room Requests':'All Stock Room Requests'?></h2>
       <p>Approved requisitions authorize stock room release without double-deducting POS recipe sales.</p>
     </div>
-    <div class="btn-group btn-group-sm" role="group" aria-label="Filter by status">
+    <div class="btn-group btn-group-sm kitchen-filter-bar" role="group" aria-label="Filter by status">
       <?php foreach(['all'=>'All','pending'=>'Pending','approved'=>'Approved','rejected'=>'Rejected'] as $key=>$label):?>
         <a class="btn <?=$statusFilter===$key?'btn-primary':'btn-outline-secondary'?>" href="stock_requests.php?status=<?=$key?>"><?=$label?></a>
       <?php endforeach;?>
@@ -261,7 +261,7 @@ require __DIR__.'/includes/header.php';
                   <div class="small mt-1"><strong>Note:</strong> <?=h($req['notes'])?></div>
                 <?php endif;?>
               </div>
-              <div class="d-flex flex-wrap gap-2">
+              <div class="d-flex flex-wrap gap-2 kitchen-request-actions">
                 <a class="btn btn-sm btn-outline-primary" href="print_stock_request.php?id=<?=$req['id']?>" target="_blank">Print Slip</a>
                 <?php if($role==='admin' && $req['status']==='pending'):?>
                   <form method="post" class="d-inline"><?=csrf_field()?><input type="hidden" name="action" value="approve"><input type="hidden" name="request_id" value="<?=$req['id']?>"><button class="btn btn-sm btn-success" type="submit">Approve Release</button></form>

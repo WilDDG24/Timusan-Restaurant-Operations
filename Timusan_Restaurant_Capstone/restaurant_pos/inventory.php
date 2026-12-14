@@ -144,7 +144,7 @@ require __DIR__.'/includes/header.php';
   </div>
   <div class="row g-2">
     <div class="col-6 col-md-4 col-lg-3 col-xl-2">
-      <a class="card text-decoration-none h-100 <?=$locationFilter==='all'?'border-primary':''?>" href="inventory.php?location=all">
+      <a class="card storage-container-card text-decoration-none h-100 <?=$locationFilter==='all'?'border-primary':''?>" href="inventory.php?location=all">
         <div class="card-body py-2 px-3">
           <div class="small text-muted">Overview</div>
           <div class="fw-semibold">All containers</div>
@@ -154,7 +154,7 @@ require __DIR__.'/includes/header.php';
     </div>
     <?php foreach($locations as $loc):$isActiveLoc=is_int($locationFilter)&&$locationFilter===(int)$loc['id'];?>
     <div class="col-6 col-md-4 col-lg-3 col-xl-2">
-      <a class="card text-decoration-none h-100 <?=$isActiveLoc?'border-primary':''?>" href="inventory.php?location=<?=$loc['id']?>">
+      <a class="card storage-container-card text-decoration-none h-100 <?=$isActiveLoc?'border-primary':''?>" data-station="<?=h($loc['station'])?>" href="inventory.php?location=<?=$loc['id']?>">
         <div class="card-body py-2 px-3">
           <div class="small text-muted"><?=h($loc['station'])?> · <?=h($loc['container_type'])?></div>
           <div class="fw-semibold"><?=h($loc['name'])?></div>
@@ -164,7 +164,7 @@ require __DIR__.'/includes/header.php';
     </div>
     <?php endforeach;?>
     <div class="col-6 col-md-4 col-lg-3 col-xl-2">
-      <a class="card text-decoration-none h-100 <?=$locationFilter==='unassigned'?'border-primary':''?>" href="inventory.php?location=unassigned">
+      <a class="card storage-container-card text-decoration-none h-100 <?=$locationFilter==='unassigned'?'border-primary':''?>" href="inventory.php?location=unassigned">
         <div class="card-body py-2 px-3">
           <div class="small text-muted">Needs assignment</div>
           <div class="fw-semibold">Unassigned</div>
@@ -175,7 +175,7 @@ require __DIR__.'/includes/header.php';
   </div>
 </section>
 <section class="mb-4"><div class="app-section-head"><div><h2>Current stock · <?=h($activeLocationTitle)?></h2><p>Stock quantities, reorder levels, and assigned storage containers.</p></div></div>
-<div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>Ingredient</th><th>Stock</th><th>Reorder level</th><th>Storage container</th><th>Status</th></tr></thead><tbody><?php if(!$filteredIngredients):?><tr><td colspan="5" class="text-center text-muted py-4">No ingredients are currently assigned to this container.</td></tr><?php endif;?><?php foreach($filteredIngredients as $i):?><tr><td class="fw-semibold"><?=h($i['name'])?></td><td><?php $stockValue=(float)$i['current_stock'];?><span class="<?=$stockValue<0?'text-danger fw-bold':''?>"><?=h($i['current_stock'])?> <?=h($i['unit'])?></span></td><td><?=h($i['reorder_level'])?> <?=h($i['unit'])?></td><td><form method="post" action="inventory.php?location=<?=h((string)$locationFilter)?>" class="d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="action" value="assign_location"><input type="hidden" name="ingredient_id" value="<?=$i['id']?>"><select class="form-select form-select-sm" name="storage_location_id" aria-label="Storage container for <?=h($i['name'])?>"><option value="">Unassigned</option><?php foreach($locations as $loc):?><option value="<?=$loc['id']?>" <?=(int)($i['storage_location_id']??0)===(int)$loc['id']?'selected':''?>><?=h($loc['name'])?></option><?php endforeach;?></select><button class="btn btn-sm btn-outline-secondary" type="submit">Save</button></form></td><td><?php if($stockValue<0):?><span class="badge rounded-pill text-bg-danger">Negative · Recount</span><?php elseif($stockValue<=(float)$i['reorder_level']):?><span class="badge rounded-pill text-bg-warning">Low stock</span><?php else:?><span class="badge rounded-pill text-bg-success">In stock</span><?php endif;?></td></tr><?php endforeach;?></tbody></table></div></section>
+<div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>Ingredient</th><th>Stock</th><th>Reorder level</th><th>Storage container</th><th>Status</th></tr></thead><tbody><?php if(!$filteredIngredients):?><tr><td colspan="5" class="text-center text-muted py-4">No ingredients are currently assigned to this container.</td></tr><?php endif;?><?php foreach($filteredIngredients as $i):?><tr><td class="fw-semibold"><?=h($i['name'])?></td><td><?php $stockValue=(float)$i['current_stock'];?><span class="<?=$stockValue<0?'text-danger fw-bold':''?>"><?=h($i['current_stock'])?> <?=h($i['unit'])?></span></td><td><?=h($i['reorder_level'])?> <?=h($i['unit'])?></td><td><form method="post" action="inventory.php?location=<?=h((string)$locationFilter)?>" class="container-assign-form d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="action" value="assign_location"><input type="hidden" name="ingredient_id" value="<?=$i['id']?>"><select class="form-select form-select-sm" name="storage_location_id" aria-label="Storage container for <?=h($i['name'])?>"><option value="">Unassigned</option><?php foreach($locations as $loc):?><option value="<?=$loc['id']?>" <?=(int)($i['storage_location_id']??0)===(int)$loc['id']?'selected':''?>><?=h($loc['name'])?></option><?php endforeach;?></select><button class="btn btn-sm btn-outline-secondary" type="submit">Save</button></form></td><td><?php if($stockValue<0):?><span class="badge rounded-pill text-bg-danger">Negative · Recount</span><?php elseif($stockValue<=(float)$i['reorder_level']):?><span class="badge rounded-pill text-bg-warning">Low stock</span><?php else:?><span class="badge rounded-pill text-bg-success">In stock</span><?php endif;?></td></tr><?php endforeach;?></tbody></table></div></section>
 <section><div class="app-section-head"><div><h2>Recent movements</h2><p>The latest 30 recorded inventory changes.</p></div></div>
 <div class="table-responsive"><table class="table table-striped"><thead><tr><th>Date</th><th>Ingredient</th><th>Type</th><th>Change</th><th>Reference</th></tr></thead><tbody><?php foreach($movements as $m):?><tr><td class="text-nowrap"><?=h($m['created_at'])?></td><td class="fw-semibold"><?=h($m['name'])?></td><td><?=h($m['movement_type'])?></td><td><?=h($m['quantity_change'])?> <?=h($m['unit'])?></td><td><?=h($m['reference_text'])?></td></tr><?php endforeach;?></tbody></table></div></section>
 <script>

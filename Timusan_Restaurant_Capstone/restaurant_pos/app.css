@@ -3411,3 +3411,123 @@ body:not(.print-page) .pos-tablet-ticket .form-control::placeholder {
     max-height: none;
   }
 }
+
+
+/* --- Mobile & Laptop Responsive Kitchen Ops & Storage Containers --- */
+.storage-container-card {
+  border-top: 3px solid #3c4d42;
+  transition: transform .12s ease, border-color .15s ease, box-shadow .15s ease;
+}
+
+.storage-container-card:hover {
+  transform: translateY(-1px);
+  border-color: #62e588;
+}
+
+.storage-container-card[data-station="Stock Room"] { border-top-color: #38bdf8; }
+.storage-container-card[data-station="Kitchen"] { border-top-color: #22c55e; }
+.storage-container-card[data-station="Pastry Station"] { border-top-color: #f59e0b; }
+.storage-container-card[data-station="Bar Station"] { border-top-color: #a855f7; }
+
+.storage-container-card.border-primary {
+  box-shadow: 0 0 0 2px #22c55e55;
+}
+
+.container-assign-form {
+  min-width: 210px;
+}
+
+.container-assign-form .form-select {
+  min-width: 145px;
+}
+
+.kitchen-filter-bar {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 767.98px) {
+  .container-assign-form {
+    flex-direction: column;
+    align-items: stretch !important;
+    min-width: 150px;
+  }
+
+  .container-assign-form .btn {
+    width: 100%;
+    min-height: 36px;
+  }
+
+  .kitchen-items-table thead {
+    display: none;
+  }
+
+  .kitchen-items-table,
+  .kitchen-items-table tbody,
+  .kitchen-items-table tr,
+  .kitchen-items-table td {
+    display: block;
+    width: 100% !important;
+  }
+
+  .kitchen-items-table tr {
+    padding: .75rem;
+    margin-bottom: .65rem;
+    border: 1px solid var(--app-line);
+    border-radius: .65rem;
+    background: #17201a;
+  }
+
+  .kitchen-items-table td {
+    padding: .28rem 0;
+    border: 0;
+    text-align: left !important;
+  }
+
+  .kitchen-items-table .form-select,
+  .kitchen-items-table .form-control {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .kitchen-items-table .pr-remove-row,
+  .kitchen-items-table .sr-remove-row {
+    width: 100%;
+    min-height: 40px;
+  }
+
+  .kitchen-filter-bar {
+    display: flex;
+    width: 100%;
+  }
+
+  .kitchen-filter-bar .btn {
+    flex: 1 1 auto;
+    min-height: 38px;
+  }
+
+  .kitchen-request-actions {
+    width: 100%;
+  }
+
+  .kitchen-request-actions > a,
+  .kitchen-request-actions > form {
+    flex: 1 1 calc(50% - .25rem);
+  }
+
+  .kitchen-request-actions .btn {
+    width: 100%;
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .kitchen-form-footer {
+    flex-direction: column;
+    align-items: stretch !important;
+  }
+
+  .kitchen-form-footer .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+}
