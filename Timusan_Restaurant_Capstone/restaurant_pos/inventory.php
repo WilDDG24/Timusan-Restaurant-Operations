@@ -240,8 +240,8 @@ require __DIR__.'/includes/header.php';
     </div>
   </div>
 </section>
-<section class="mb-4"><div class="app-section-head"><div><h2>Current stock · <?=h($activeLocationTitle)?></h2><p>Stock quantities, reorder levels, expiration dates, and assigned storage containers.</p></div></div>
-<div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>Ingredient</th><th>Stock</th><th>Reorder level</th><th>Storage container</th><th>Expiration date</th><th>Status</th></tr></thead><tbody><?php if(!$filteredIngredients):?><tr><td colspan="6" class="text-center text-muted py-4">No ingredients match this container or filter.</td></tr><?php endif;?><?php foreach($filteredIngredients as $i):$expiry=$i['_expiry']??ingredient_expiry_state($i['expiration_date']??null,3);?><tr><td class="fw-semibold"><?=h($i['name'])?></td><td><?php $stockValue=(float)$i['current_stock'];?><span class="<?=$stockValue<0?'text-danger fw-bold':''?>"><?=h($i['current_stock'])?> <?=h($i['unit'])?></span></td><td><?=h($i['reorder_level'])?> <?=h($i['unit'])?></td><td><form method="post" action="inventory.php?section=stock&amp;location=<?=h((string)$locationFilter)?>" class="container-assign-form d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="action" value="assign_location"><input type="hidden" name="section" value="stock"><input type="hidden" name="ingredient_id" value="<?=$i['id']?>"><select class="form-select form-select-sm" name="storage_location_id" aria-label="Storage container for <?=h($i['name'])?>"><option value="">Unassigned</option><?php foreach($locations as $loc):?><option value="<?=$loc['id']?>" <?=(int)($i['storage_location_id']??0)===(int)$loc['id']?'selected':''?>><?=h($loc['name'])?></option><?php endforeach;?></select><button class="btn btn-sm btn-outline-secondary" type="submit">Save</button></form></td><td><form method="post" action="inventory.php?section=stock&amp;location=<?=h((string)$locationFilter)?>" class="container-assign-form d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="action" value="update_expiration"><input type="hidden" name="section" value="stock"><input type="hidden" name="ingredient_id" value="<?=$i['id']?>"><input class="form-control form-control-sm" type="date" name="expiration_date" value="<?=h((string)($i['expiration_date']??''))?>" aria-label="Expiration date for <?=h($i['name'])?>"><button class="btn btn-sm btn-outline-secondary" type="submit">Save</button></form></td><td><?php if($stockValue<0):?><span class="badge rounded-pill text-bg-danger">Negative · Recount</span><?php elseif($stockValue<=(float)$i['reorder_level']):?><span class="badge rounded-pill text-bg-warning">Low stock</span><?php else:?><span class="badge rounded-pill text-bg-success">In stock</span><?php endif;?><?php if($expiry['state']==='expired'):?> <span class="badge rounded-pill text-bg-danger"><?=h($expiry['badge_label'])?></span><?php elseif($expiry['state']==='soon'):?> <span class="badge rounded-pill text-bg-warning"><?=h($expiry['badge_label'])?></span><?php endif;?></td></tr><?php endforeach;?></tbody></table></div></section>
+<section class="mb-4"><div class="app-section-head"><div><h2>Current stock · <?=h($activeLocationTitle)?></h2><p>Stock quantities, reorder levels, expiration dates, and assigned storage containers.</p></div><div style="min-width:240px;max-width:340px;width:100%;"><input type="search" id="stock-search" class="form-control" placeholder="Search ingredient, container, or unit..." aria-label="Search current stock" autocomplete="off"></div></div>
+<div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>Ingredient</th><th>Stock</th><th>Reorder level</th><th>Storage container</th><th>Expiration date</th><th>Status</th></tr></thead><tbody id="stock-table-body"><?php if(!$filteredIngredients):?><tr><td colspan="6" class="text-center text-muted py-4">No ingredients match this container or filter.</td></tr><?php endif;?><?php foreach($filteredIngredients as $i):$expiry=$i['_expiry']??ingredient_expiry_state($i['expiration_date']??null,3);?><tr class="stock-row" data-search="<?=h(strtolower($i['name'].' '.($i['location_name']??'unassigned').' '.$i['unit']))?>"><td class="fw-semibold"><?=h($i['name'])?></td><td><?php $stockValue=(float)$i['current_stock'];?><span class="<?=$stockValue<0?'text-danger fw-bold':''?>"><?=h($i['current_stock'])?> <?=h($i['unit'])?></span></td><td><?=h($i['reorder_level'])?> <?=h($i['unit'])?></td><td><form method="post" action="inventory.php?section=stock&amp;location=<?=h((string)$locationFilter)?>" class="container-assign-form d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="action" value="assign_location"><input type="hidden" name="section" value="stock"><input type="hidden" name="ingredient_id" value="<?=$i['id']?>"><select class="form-select form-select-sm" name="storage_location_id" aria-label="Storage container for <?=h($i['name'])?>"><option value="">Unassigned</option><?php foreach($locations as $loc):?><option value="<?=$loc['id']?>" <?=(int)($i['storage_location_id']??0)===(int)$loc['id']?'selected':''?>><?=h($loc['name'])?></option><?php endforeach;?></select><button class="btn btn-sm btn-outline-secondary" type="submit">Save</button></form></td><td><form method="post" action="inventory.php?section=stock&amp;location=<?=h((string)$locationFilter)?>" class="container-assign-form d-flex gap-1 align-items-center"><?=csrf_field()?><input type="hidden" name="action" value="update_expiration"><input type="hidden" name="section" value="stock"><input type="hidden" name="ingredient_id" value="<?=$i['id']?>"><input class="form-control form-control-sm" type="date" name="expiration_date" value="<?=h((string)($i['expiration_date']??''))?>" aria-label="Expiration date for <?=h($i['name'])?>"><button class="btn btn-sm btn-outline-secondary" type="submit">Save</button></form></td><td><?php if($stockValue<0):?><span class="badge rounded-pill text-bg-danger">Negative · Recount</span><?php elseif($stockValue<=(float)$i['reorder_level']):?><span class="badge rounded-pill text-bg-warning">Low stock</span><?php else:?><span class="badge rounded-pill text-bg-success">In stock</span><?php endif;?><?php if($expiry['state']==='expired'):?> <span class="badge rounded-pill text-bg-danger"><?=h($expiry['badge_label'])?></span><?php elseif($expiry['state']==='soon'):?> <span class="badge rounded-pill text-bg-warning"><?=h($expiry['badge_label'])?></span><?php endif;?></td></tr><?php endforeach;?><tr id="stock-no-match" hidden><td colspan="6" class="text-center text-muted py-4">No matching ingredients found.</td></tr></tbody></table></div></section>
 <?php endif;?>
 <?php if($activeSection==='movements'):?>
 <section><div class="app-section-head"><div><h2>Recent movements</h2><p>The latest 30 recorded inventory changes.</p></div></div>
@@ -299,25 +299,44 @@ require __DIR__.'/includes/header.php';
     resultEl.textContent=formatNumber(converted)+' '+to.label;
   }
 
-  fromEl.addEventListener('change',function(){ syncTargetOptions(); convert(); });
-  toEl.addEventListener('change',convert);
-  amountEl.addEventListener('input',convert);
-  swapEl.addEventListener('click',function(){
-    const oldFrom=fromEl.value;
-    fromEl.value=toEl.value;
-    syncTargetOptions();
-    toEl.value=oldFrom;
-    convert();
-  });
-  applyEl.addEventListener('click',function(){
-    if(lastConverted!==null && qtyEl){
-      qtyEl.value=Number(lastConverted.toFixed(3));
-      qtyEl.focus();
+  if(amountEl && fromEl && toEl){
+    fromEl.addEventListener('change',function(){ syncTargetOptions(); convert(); });
+    toEl.addEventListener('change',convert);
+    amountEl.addEventListener('input',convert);
+    swapEl.addEventListener('click',function(){
+      const oldFrom=fromEl.value;
+      fromEl.value=toEl.value;
+      syncTargetOptions();
+      toEl.value=oldFrom;
+      convert();
+    });
+    if(applyEl){
+      applyEl.addEventListener('click',function(){
+        if(lastConverted!==null && qtyEl){
+          qtyEl.value=Number(lastConverted.toFixed(3));
+          qtyEl.focus();
+        }
+      });
     }
-  });
+    syncTargetOptions();
+    convert();
+  }
 
-  syncTargetOptions();
-  convert();
+  const stockSearch=document.getElementById('stock-search');
+  const stockRows=Array.from(document.querySelectorAll('.stock-row'));
+  const stockNoMatch=document.getElementById('stock-no-match');
+  if(stockSearch && stockRows.length>0){
+    stockSearch.addEventListener('input',function(){
+      const q=stockSearch.value.trim().toLowerCase();
+      let visible=0;
+      stockRows.forEach(function(row){
+        const show=!q || (row.dataset.search||'').indexOf(q)!==-1;
+        row.hidden=!show;
+        if(show){ visible++; }
+      });
+      if(stockNoMatch){ stockNoMatch.hidden=visible>0; }
+    });
+  }
 })();
 </script>
 <?php require __DIR__.'/includes/footer.php'; ?>
