@@ -16,7 +16,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
       $landing='dashboard.php';
       if($u['role_name']==='waiter'){ $landing='orders.php'; }
       elseif($u['role_name']==='head_chef'){ $landing='purchase_requests.php'; }
-      elseif($u['role_name']==='kitchen_staff'){ $landing='stock_requests.php'; }
       header('Location: '.$landing); exit;
     } else {
       $error='Invalid username or password.';

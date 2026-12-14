@@ -39,7 +39,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['request_bill_order'])){
   }
 }
 $stats=[];
-$waiterOrders=[]; $stockItems=[]; $recentMovements=[]; $adminLowStock=[]; $teamAccountCount=0;
+$waiterOrders=[]; $stockItems=[]; $recentMovements=[]; $adminLowStock=[]; $kitchenRecentRequests=[]; $teamAccountCount=0;
 if($role==='waiter'){
   $stats=[
     'menu'=>(int)$pdo->query("SELECT COUNT(*) FROM products WHERE is_available=1")->fetchColumn()
@@ -68,12 +68,35 @@ if($role==='waiter'){
   $stockItems=$pdo->query("SELECT id,name,unit,current_stock,reorder_level FROM ingredients WHERE active=1 ORDER BY (current_stock<=reorder_level) DESC,name LIMIT 12")->fetchAll();
   $recentMovements=$pdo->query("SELECT m.created_at,m.movement_type,m.quantity_change,m.reference_text,i.name,i.unit FROM inventory_movements m JOIN ingredients i ON i.id=m.ingredient_id ORDER BY m.id DESC LIMIT 10")->fetchAll();
 } elseif($role==='head_chef' || $role==='kitchen_staff'){
+  $srFilterSql=$role==='kitchen_staff'?' WHERE sr.requested_by=?':'';
+  $srParams=$role==='kitchen_staff'?[$userId]:[];
+  $srCountsStmt=$pdo->prepare("SELECT
+    SUM(CASE WHEN sr.status='pending' THEN 1 ELSE 0 END) AS pending_cnt,
+    SUM(CASE WHEN sr.status='approved' THEN 1 ELSE 0 END) AS approved_cnt,
+    SUM(CASE WHEN sr.status='rejected' THEN 1 ELSE 0 END) AS rejected_cnt
+    FROM stock_requests sr".$srFilterSql);
+  $srCountsStmt->execute($srParams);
+  $srCounts=$srCountsStmt->fetch() ?: [];
   $stats=[
     'ingredients'=>(int)$pdo->query("SELECT COUNT(*) FROM ingredients WHERE active=1")->fetchColumn(),
     'low'=>(int)$pdo->query("SELECT COUNT(*) FROM ingredients WHERE current_stock<=reorder_level AND active=1")->fetchColumn(),
     'pr_pending'=>$role==='head_chef'?(int)$pdo->query("SELECT COUNT(*) FROM purchase_requests WHERE status='pending'")->fetchColumn():0,
-    'sr_pending'=>$role==='kitchen_staff'?(int)$pdo->query("SELECT COUNT(*) FROM stock_requests WHERE status='pending' AND requested_by=$userId")->fetchColumn():(int)$pdo->query("SELECT COUNT(*) FROM stock_requests WHERE status='pending'")->fetchColumn()
+    'sr_pending'=>(int)($srCounts['pending_cnt']??0),
+    'sr_approved'=>(int)($srCounts['approved_cnt']??0),
+    'sr_rejected'=>(int)($srCounts['rejected_cnt']??0)
   ];
+  $krStmt=$pdo->prepare("
+    SELECT sr.id, sr.status, sr.created_at, sl.name AS target_location_name, COUNT(sri.id) AS item_count
+    FROM stock_requests sr
+    LEFT JOIN storage_locations sl ON sl.id=sr.target_location_id
+    LEFT JOIN stock_request_items sri ON sri.stock_request_id=sr.id
+    $srFilterSql
+    GROUP BY sr.id, sr.status, sr.created_at, sl.name
+    ORDER BY FIELD(sr.status,'pending','approved','rejected'), sr.id DESC
+    LIMIT 10
+  ");
+  $krStmt->execute($srParams);
+  $kitchenRecentRequests=$krStmt->fetchAll();
 } else {
   $stats=[
     'products'=>(int)$pdo->query("SELECT COUNT(*) FROM products")->fetchColumn(),
@@ -167,10 +190,12 @@ require __DIR__.'/includes/header.php';
 <div class="row g-3">
   <?php if($role==='head_chef'):?>
   <div class="col-sm-6 col-xl-4"><div class="card app-stat-card app-stat-unpaid"><div class="card-body"><div class="app-stat-label">Pending purchase requests</div><div class="app-stat-value"><?=$stats['pr_pending']?></div><div class="app-stat-caption">Awaiting Manager approval</div></div></div></div>
-  <?php endif;?>
   <div class="col-sm-6 col-xl-4"><div class="card app-stat-card app-stat-unpaid"><div class="card-body"><div class="app-stat-label">Pending stock requests</div><div class="app-stat-value"><?=$stats['sr_pending']?></div><div class="app-stat-caption">Awaiting stock room release</div></div></div></div>
-  <?php if($role==='head_chef'):?>
   <div class="col-sm-6 col-xl-4"><div class="card app-stat-card app-stat-low"><div class="card-body"><div class="app-stat-label">Low-stock ingredients</div><div class="app-stat-value"><?=$stats['low']?></div><div class="app-stat-caption">Out of <?=$stats['ingredients']?> active ingredients</div></div></div></div>
+  <?php else:?>
+  <div class="col-sm-6 col-xl-4"><div class="card app-stat-card app-stat-unpaid"><div class="card-body"><div class="app-stat-label">Pending approval</div><div class="app-stat-value"><?=$stats['sr_pending']?></div><div class="app-stat-caption">Waiting for Manager sign-off</div></div></div></div>
+  <div class="col-sm-6 col-xl-4"><div class="card app-stat-card"><div class="card-body"><div class="app-stat-label">Approved for release</div><div class="app-stat-value"><?=$stats['sr_approved']?></div><div class="app-stat-caption">Ready to get from stock room</div></div></div></div>
+  <div class="col-sm-6 col-xl-4"><div class="card app-stat-card app-stat-low"><div class="card-body"><div class="app-stat-label">Rejected requests</div><div class="app-stat-value"><?=$stats['sr_rejected']?></div><div class="app-stat-caption">Declined stock room requests</div></div></div></div>
   <?php endif;?>
 </div>
 <div class="row g-3 mt-2">
@@ -178,8 +203,43 @@ require __DIR__.'/includes/header.php';
   <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="purchase_requests.php"><span class="app-module-icon">PO</span><strong>Purchase Requests</strong><span>Submit beginning stock or restock lists to the Manager.</span></a></div>
   <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="inventory.php"><span class="app-module-icon">INV</span><strong>Inventory &amp; Containers</strong><span>Inspect chillers, freezers, and dry pantry racks.</span></a></div>
   <?php endif;?>
-  <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="stock_requests.php"><span class="app-module-icon">SR</span><strong>Stock Room Requests</strong><span>Request ingredients from the stock room with Manager sign-off.</span></a></div>
+  <div class="col-sm-6 col-lg-4"><a class="app-module-link" href="stock_requests.php"><span class="app-module-icon">SR</span><strong>Request Stock Room Items</strong><span>Submit what you need from the stock room for Manager approval.</span></a></div>
 </div>
+<section class="card mt-4" aria-labelledby="kitchen-recent-requests-heading">
+  <div class="card-body">
+    <div class="dashboard-tab-intro mb-3">
+      <div>
+        <h2 id="kitchen-recent-requests-heading"><?=$role==='kitchen_staff'?'My recent stock room requests':'Recent stock room requests'?></h2>
+        <p><?=$role==='kitchen_staff'?'Track your submitted stock room requisitions and print approved slips.':'Latest stock room requisitions across stations.'?></p>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <?php if($role==='kitchen_staff'):?><a class="btn btn-outline-secondary" href="stock_requests.php?status=approved">View approved</a><?php endif;?>
+        <a class="btn btn-primary" href="stock_requests.php">+ New stock request</a>
+      </div>
+    </div>
+    <?php if(!$kitchenRecentRequests):?>
+      <p class="dashboard-empty-state mb-0">No stock room requests submitted yet. Tap <strong>+ New stock request</strong> to request ingredients.</p>
+    <?php else:?>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead><tr><th>Requisition</th><th>Destination</th><th>Items</th><th>Status</th><th>Requested</th><th class="text-end">Slip</th></tr></thead>
+          <tbody>
+            <?php foreach($kitchenRecentRequests as $kr):?>
+            <tr>
+              <td class="fw-semibold">#<?=$kr['id']?></td>
+              <td><?=h($kr['target_location_name']?:'General kitchen / station')?></td>
+              <td><?=(int)$kr['item_count']?> item<?=(int)$kr['item_count']===1?'':'s'?></td>
+              <td><span class="badge rounded-pill <?=kitchen_status_badge_class($kr['status'])?>"><?=h(ucfirst($kr['status']))?></span></td>
+              <td class="text-nowrap"><?=h($kr['created_at'])?></td>
+              <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="print_stock_request.php?id=<?=$kr['id']?>" target="_blank">Print Slip</a></td>
+            </tr>
+            <?php endforeach;?>
+          </tbody>
+        </table>
+      </div>
+    <?php endif;?>
+  </div>
+</section>
 
 <?php else:?>
 <div class="row g-3">
